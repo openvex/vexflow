@@ -8,7 +8,7 @@ require (
 	github.com/carabiner-dev/hasher v0.2.4
 	github.com/carabiner-dev/osv v0.1.2
 	github.com/carabiner-dev/signer v0.6.2
-	github.com/carabiner-dev/vcslocator v0.5.1
+	github.com/carabiner-dev/vcslocator v0.5.2
 	github.com/charmbracelet/lipgloss v1.1.1-0.20250404203927-76690c660834
 	github.com/go-git/go-git/v5 v5.19.3
 	github.com/google/go-github/v60 v60.0.0
