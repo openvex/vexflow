@@ -6,8 +6,10 @@ package cmd
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
+	"github.com/sirupsen/logrus"
 	"github.com/spf13/cobra"
 	"sigs.k8s.io/release-utils/helpers"
 
@@ -19,6 +21,8 @@ import (
 	"github.com/openvex/vexflow/pkg/scanner/osv"
 	"github.com/openvex/vexflow/pkg/triage/github"
 )
+
+const configFlag = "config"
 
 type updateOptions struct {
 	repoOptions
@@ -47,8 +51,64 @@ func (to *updateOptions) AddFlags(cmd *cobra.Command) {
 		&to.scan, "scan", true, "clone the repo and scan for new vulnerabilities",
 	)
 	cmd.PersistentFlags().StringVar(
-		&to.ConfigPath, "config", "vexflow.conf", "optional path to yaml configuration file",
+		&to.ConfigPath, configFlag, "vexflow.conf", "optional path to yaml configuration file",
 	)
+}
+
+// loadConfig reads the configuration file. The default file is optional, but
+// a file named in the command line (explicit) must exist. Returns nil when
+// there is no configuration file to read.
+func (uo *updateOptions) loadConfig(explicit bool) (*config.Data, error) {
+	if uo.ConfigPath == "" {
+		return nil, nil
+	}
+	if !helpers.Exists(uo.ConfigPath) {
+		if explicit {
+			return nil, fmt.Errorf("configuration file %q not found", uo.ConfigPath)
+		}
+		return nil, nil
+	}
+
+	data, err := config.Load(uo.ConfigPath)
+	if err != nil {
+		return nil, fmt.Errorf("parsing config file: %w", err)
+	}
+	logrus.Infof("Loaded configuration from %s", uo.ConfigPath)
+	return data, nil
+}
+
+// applyConfig completes the options with the values of the configuration
+// file. Values set in the command line (repoSet for the repository,
+// prefixSet for the label prefix) always win over those in the file.
+func (uo *updateOptions) applyConfig(data *config.Data, repoSet, prefixSet bool) {
+	if data == nil {
+		return
+	}
+
+	switch {
+	case len(data.Repositories) == 0:
+	case repoSet:
+		if !slices.Contains(data.Repositories, uo.RepoSlug) {
+			logrus.Infof(
+				"Updating %s as set in the command line, ignoring the repositories in %s",
+				uo.RepoSlug, uo.ConfigPath,
+			)
+		}
+	default:
+		// TODO(puerco): The config supports a list of repos, the flag just
+		// one repo, but this will eventually need more.
+		uo.RepoSlug = data.Repositories[0]
+		if len(data.Repositories) > 1 {
+			logrus.Warnf(
+				"%s lists %d repositories but only the first one (%s) is updated",
+				uo.ConfigPath, len(data.Repositories), uo.RepoSlug,
+			)
+		}
+	}
+
+	if data.RepoLabelPrefix != nil && !prefixSet {
+		uo.RepoLabelPrefix = *data.RepoLabelPrefix
+	}
 }
 
 func (to *updateOptions) GetBackendRepo() (backendOrg, backendRepo string, err error) {
@@ -82,30 +142,21 @@ func addUpdate(parentCmd *cobra.Command) {
 		SilenceErrors:     true,
 		PersistentPreRunE: initLogging,
 		PreRunE: func(cmd *cobra.Command, args []string) error {
-			if opts.ConfigPath != "" && helpers.Exists(opts.ConfigPath) {
-				data, err := config.Load(opts.ConfigPath)
-				if err != nil {
-					return fmt.Errorf("parsing config file: %w", err)
-				}
-
-				// TODO(puerco): The config supports a list of repos, the flag just
-				// one repo, but this will eventually need more.
-				if len(data.Repositories) > 0 {
-					opts.RepoSlug = data.Repositories[0]
-				}
-
-				// The flag, when set, wins over the configuration file
-				if data.RepoLabelPrefix != nil && !cmd.Flags().Changed(repoLabelPrefixFlag) {
-					opts.RepoLabelPrefix = *data.RepoLabelPrefix
-				}
-			}
-
+			// The repository can come from the flag or the first argument
+			repoSet := cmd.Flags().Changed(repoFlag)
 			if len(args) > 0 {
-				if opts.RepoSlug != "" && opts.RepoSlug != args[0] {
-					return fmt.Errorf("repository specified twice")
+				if repoSet && opts.RepoSlug != args[0] {
+					return errors.New("repository specified twice")
 				}
 				opts.RepoSlug = args[0]
+				repoSet = true
 			}
+
+			data, err := opts.loadConfig(cmd.Flags().Changed(configFlag))
+			if err != nil {
+				return err
+			}
+			opts.applyConfig(data, repoSet, cmd.Flags().Changed(repoLabelPrefixFlag))
 			return nil
 		},
 		RunE: func(cmd *cobra.Command, args []string) (err error) {

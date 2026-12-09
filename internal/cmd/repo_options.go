@@ -12,7 +12,10 @@ import (
 	"github.com/openvex/vexflow/pkg/triage/github"
 )
 
-const repoLabelPrefixFlag = "repo-label-prefix"
+const (
+	repoFlag            = "repo"
+	repoLabelPrefixFlag = "repo-label-prefix"
+)
 
 type repoOptions struct {
 	BranchName      string
@@ -61,7 +64,7 @@ func (to *repoOptions) AddFlags(cmd *cobra.Command) {
 		&to.BranchName, "branch", "b", "main", "name of the branch to triage",
 	)
 	cmd.PersistentFlags().StringVarP(
-		&to.RepoSlug, "repo", "r", "", "code repository (slug org/name)",
+		&to.RepoSlug, repoFlag, "r", "", "code repository (slug org/name)",
 	)
 
 	cmd.PersistentFlags().StringVar(
