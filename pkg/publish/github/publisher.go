@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"time"
 
+	vexattestation "github.com/openvex/go-vex/pkg/attestation"
 	"github.com/openvex/go-vex/pkg/vex"
 	"github.com/policylabs/attestation"
 	"github.com/policylabs/collector"
@@ -107,6 +108,19 @@ func (p *Publisher) PublishAttestation(att attestation.Statement) (*api.Statemen
 	}, nil
 }
 
+// vexEnvelopes returns the attestations of OpenVEX documents in a list:
+// those with one of the predicate types go-vex takes as OpenVEX.
+func vexEnvelopes(attestations []attestation.Envelope) []attestation.Envelope {
+	types := make(map[attestation.PredicateType]struct{}, len(vexattestation.PredicateTypes))
+	for _, t := range vexattestation.PredicateTypes {
+		types[t] = struct{}{}
+	}
+	query := attestation.NewQuery().WithFilter(&filters.PredicateTypeMatcher{
+		PredicateTypes: types,
+	})
+	return query.Run(attestations, attestation.WithMode(attestation.QueryModeOr))
+}
+
 func (p *Publisher) ReadBranchVEX(branch *api.Branch) ([]attestation.Envelope, error) {
 	if p.Options.Org == "" || p.Options.Repo == "" {
 		return nil, errors.New("no repository data set in options")
@@ -131,14 +145,7 @@ func (p *Publisher) ReadBranchVEX(branch *api.Branch) ([]attestation.Envelope, e
 	}
 
 	// Filter attestations to return only the VEX docs.
-	query := attestation.NewQuery().WithFilter(&filters.PredicateTypeMatcher{
-		PredicateTypes: map[attestation.PredicateType]struct{}{
-			attestation.PredicateType("https://openvex.dev/ns"):        {},
-			attestation.PredicateType("https://openvex.dev/ns@v0.2.0"): {},
-		},
-	})
-
-	vexes := query.Run(attestations, attestation.WithMode(attestation.QueryModeOr))
+	vexes := vexEnvelopes(attestations)
 
 	// Only the statements signed by an identity we trust count
 	trusted := trustedEnvelopes(vexes, p.signers())
