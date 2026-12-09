@@ -3,11 +3,18 @@
 
 package github
 
+import "errors"
+
 type fnOption = func(*TriageHandler) error
 
 // DefaultRepoLabelPrefix is the default prefix of the label that marks the
 // repository a triage issue is for.
 const DefaultRepoLabelPrefix = "repo:"
+
+// DefaultTriageAuthor is the account vexflow writes the triage issues and the
+// publish notices as: the identity of the token GitHub Actions hands to a
+// workflow.
+const DefaultTriageAuthor = "github-actions[bot]"
 
 // maxLabelLength is the longest name GitHub takes for a label.
 const maxLabelLength = 50
@@ -23,6 +30,12 @@ type Options struct {
 	// when the triage repository tracks more than one repository. When empty,
 	// issues are never labeled.
 	RepoLabelPrefix string
+
+	// TriageAuthor is the login of the account vexflow runs as in the triage
+	// repository. Only the issues and the publish notices written by it are
+	// part of a triage, the ones from any other account are ignored. When
+	// empty, DefaultTriageAuthor is used.
+	TriageAuthor string
 
 	// Labels
 	LabelAffected           string
@@ -50,6 +63,19 @@ func WithTriageRepo(repo string) fnOption {
 func WithRepoLabelPrefix(prefix string) fnOption {
 	return func(th *TriageHandler) error {
 		th.options.RepoLabelPrefix = prefix
+		return nil
+	}
+}
+
+// WithTriageAuthor sets the login of the account vexflow runs as in the
+// triage repository. Issues and publish notices from any other account are
+// ignored.
+func WithTriageAuthor(login string) fnOption {
+	return func(th *TriageHandler) error {
+		if login == "" {
+			return errors.New("triage author not set")
+		}
+		th.options.TriageAuthor = login
 		return nil
 	}
 }

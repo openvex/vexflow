@@ -22,6 +22,7 @@ type repoOptions struct {
 	RepoSlug        string
 	TriageRepo      string
 	RepoLabelPrefix string
+	TriageAuthor    string
 	UseSSH          bool
 }
 
@@ -56,6 +57,9 @@ func (ro *repoOptions) Validate() error {
 	} else if _, _, err := github.ParseSlug(ro.RepoSlug); err != nil {
 		errs = append(errs, err)
 	}
+	if ro.TriageAuthor == "" {
+		errs = append(errs, errors.New("triage author not set"))
+	}
 	return errors.Join(errs...)
 }
 
@@ -73,6 +77,10 @@ func (to *repoOptions) AddFlags(cmd *cobra.Command) {
 	cmd.PersistentFlags().StringVar(
 		&to.RepoLabelPrefix, repoLabelPrefixFlag, github.DefaultRepoLabelPrefix,
 		"prefix of the label marking the repository of a triage issue (empty to not label)",
+	)
+	cmd.PersistentFlags().StringVar(
+		&to.TriageAuthor, "triage-author", github.DefaultTriageAuthor,
+		"account vexflow runs as in the triage repository, issues and notices from others are ignored",
 	)
 	cmd.PersistentFlags().BoolVar(
 		&to.UseSSH, "ssh", false, "use SSH when cloning",

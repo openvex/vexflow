@@ -79,6 +79,7 @@ func addLs(parentCmd *cobra.Command) {
 			backend, err := github.New(
 				github.WithTriageOrg(backendOrg),
 				github.WithTriageRepo(backendRepo),
+				github.WithTriageAuthor(opts.TriageAuthor),
 			)
 			if err != nil {
 				return fmt.Errorf("creating github backend: %w", err)

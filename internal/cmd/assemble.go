@@ -110,6 +110,7 @@ generated to STDOUT (or to the path specified by --out).
 			backend, err := github.New(
 				github.WithTriageOrg(backendOrg),
 				github.WithTriageRepo(backendRepo),
+				github.WithTriageAuthor(opts.TriageAuthor),
 			)
 			if err != nil {
 				return fmt.Errorf("creating github backend: %w", err)
