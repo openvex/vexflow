@@ -85,6 +85,11 @@ label is replaced. The prefix can be changed with the
 these labels off. vexflow creates the labels it needs in the triage
 repository and leaves the ones already defined there as they are.
 
+vexflow does not act on a slash command in a comment that was edited
+after it was posted: GitHub lets repository admins edit the comments of
+others and keeps showing them as the original author's. To change an
+assessment, post it again in a new comment.
+
 Anyone can open issues and comment in a public triage repository, so
 vexflow only takes as triages the issues it opened itself, and only
 trusts the notices of published statements it wrote itself. By default
