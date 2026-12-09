@@ -44,8 +44,9 @@ func New(funcs ...fnOption) (*TriageHandler, error) {
 	client := gogithub.NewClient(httpClient)
 	th := &TriageHandler{
 		options: Options{
-			RepoLabelPrefix: DefaultRepoLabelPrefix,
-			TriageAuthor:    DefaultTriageAuthor,
+			RepoLabelPrefix:     DefaultRepoLabelPrefix,
+			SeverityLabelPrefix: DefaultSeverityLabelPrefix,
+			TriageAuthor:        DefaultTriageAuthor,
 		},
 		client: client,
 	}
@@ -67,6 +68,10 @@ type TriageHandler struct {
 	// repos are the repositories that have triages in the triage repository.
 	// It is nil until the issues are read.
 	repos map[string]struct{}
+
+	// labels are the names (in lowercase) of the labels defined in the
+	// triage repository. It is nil until they are read.
+	labels map[string]struct{}
 }
 
 // embeddedRepo returns the repository a triage read from an issue is for.
@@ -330,6 +335,12 @@ func (th *TriageHandler) CreateTriage(branch *api.Branch, vuln *api.Vulnerabilit
 	// Call the GitHub API to create the issue
 	title := generateIssueTitle(branch, vuln, manyRepos)
 	labels := th.triageLabels(branch, manyRepos)
+	if severity := th.severityLabel(vuln.Severity); severity != "" {
+		labels = append(labels, severity)
+	}
+	if err := th.ensureLabels(context.Background(), labels); err != nil {
+		return nil, err
+	}
 	issue, _, err := th.client.Issues.Create(context.Background(), th.options.Org, th.options.Repo, &gogithub.IssueRequest{
 		Title:  &title,
 		Body:   &body,
@@ -353,7 +364,21 @@ func (th *TriageHandler) CreateTriage(branch *api.Branch, vuln *api.Vulnerabilit
 	}, nil
 }
 
-// triageLabels returns the labels the triage issues of a branch must have.
+// defaultLabelColor is the grey GitHub gives to the labels it creates when
+// they are first used. vexflow gives it to its labels that have no color of
+// their own, as the repository labels.
+const defaultLabelColor = "ededed"
+
+// severityLabelColors are the colors of the severity labels
+var severityLabelColors = map[api.Severity]string{
+	api.SeverityCritical: "b60205",
+	api.SeverityHigh:     "d93f0b",
+	api.SeverityMedium:   "fbca04",
+	api.SeverityLow:      "0e8a16",
+}
+
+// triageLabels returns the repository labels the triage issues of a branch
+// must have.
 // The repository label is only set when the triage repository tracks more
 // than one repository (manyRepos).
 func (th *TriageHandler) triageLabels(branch *api.Branch, manyRepos bool) []string {
@@ -374,9 +399,91 @@ func (th *TriageHandler) triageLabels(branch *api.Branch, manyRepos bool) []stri
 	return []string{label}
 }
 
+// severityLabel returns the label of a severity, or an empty string when the
+// severity is not known or the severity labels are turned off.
+func (th *TriageHandler) severityLabel(severity api.Severity) string {
+	if th.options.SeverityLabelPrefix == "" || !slices.Contains(api.Severities, severity) {
+		return ""
+	}
+	label := th.options.SeverityLabelPrefix + string(severity)
+	if len(label) > maxLabelLength {
+		logrus.Warnf("Not labeling triage issues with %q: label is longer than %d characters", label, maxLabelLength)
+		return ""
+	}
+	return label
+}
+
+// labelColor returns the color of a label vexflow sets: the severity labels
+// go from red (critical) to green (low), any other is grey.
+func (th *TriageHandler) labelColor(label string) string {
+	for severity, color := range severityLabelColors {
+		if strings.EqualFold(label, th.severityLabel(severity)) {
+			return color
+		}
+	}
+	return defaultLabelColor
+}
+
+// ensureLabels creates the labels that are not defined in the triage
+// repository yet, with the color vexflow gives them. Labels that exist are
+// left as they are.
+func (th *TriageHandler) ensureLabels(ctx context.Context, labels []string) error {
+	if len(labels) == 0 {
+		return nil
+	}
+
+	if th.labels == nil {
+		defined := map[string]struct{}{}
+		opts := &gogithub.ListOptions{PerPage: 100}
+		for {
+			page, response, err := th.client.Issues.ListLabels(ctx, th.options.Org, th.options.Repo, opts)
+			if err != nil {
+				return fmt.Errorf("listing labels of %s/%s: %w", th.options.Org, th.options.Repo, err)
+			}
+			for _, l := range page {
+				defined[strings.ToLower(l.GetName())] = struct{}{}
+			}
+			if response.NextPage == 0 {
+				break
+			}
+			opts.Page = response.NextPage
+		}
+		th.labels = defined
+	}
+
+	for _, label := range labels {
+		if _, ok := th.labels[strings.ToLower(label)]; ok {
+			continue
+		}
+		_, _, err := th.client.Issues.CreateLabel(ctx, th.options.Org, th.options.Repo, &gogithub.Label{
+			Name:  gogithub.String(label),
+			Color: gogithub.String(th.labelColor(label)),
+		})
+		// Another run may have created the label since we listed them
+		if err != nil && !labelExists(err) {
+			return fmt.Errorf("creating label %q: %w", label, err)
+		}
+		th.labels[strings.ToLower(label)] = struct{}{}
+	}
+	return nil
+}
+
+// labelExists returns true when the error of creating a label says the label
+// is already defined.
+func labelExists(err error) bool {
+	var apiErr *gogithub.ErrorResponse
+	if !errors.As(err, &apiErr) {
+		return false
+	}
+	return slices.ContainsFunc(apiErr.Errors, func(e gogithub.Error) bool {
+		return e.Code == "already_exists"
+	})
+}
+
 // LabelTriage adds to the triage issue the labels it should have and are
-// missing. Labels that don't exist in the triage repository are created by
-// GitHub when they are first used. Returns true if labels were added.
+// missing, creating those not defined in the triage repository. When the
+// severity of the vulnerability is known, the labels of any other severity
+// are removed from the issue. Returns true if the labels of the issue changed.
 func (th *TriageHandler) LabelTriage(t *api.Triage) (bool, error) {
 	if t.Branch == nil {
 		return false, nil
@@ -387,8 +494,27 @@ func (th *TriageHandler) LabelTriage(t *api.Triage) (bool, error) {
 		return false, err
 	}
 
+	wanted := th.triageLabels(t.Branch, manyRepos)
+	stale := []string{}
+	if t.Vulnerability != nil {
+		if severity := th.severityLabel(t.Vulnerability.Severity); severity != "" {
+			wanted = append(wanted, severity)
+			for _, other := range api.Severities {
+				label := th.severityLabel(other)
+				if label == "" || strings.EqualFold(label, severity) {
+					continue
+				}
+				for _, l := range t.Labels {
+					if strings.EqualFold(l, label) {
+						stale = append(stale, l)
+					}
+				}
+			}
+		}
+	}
+
 	missing := []string{}
-	for _, label := range th.triageLabels(t.Branch, manyRepos) {
+	for _, label := range wanted {
 		// GitHub label names are case insensitive
 		if !slices.ContainsFunc(t.Labels, func(l string) bool {
 			return strings.EqualFold(l, label)
@@ -396,7 +522,7 @@ func (th *TriageHandler) LabelTriage(t *api.Triage) (bool, error) {
 			missing = append(missing, label)
 		}
 	}
-	if len(missing) == 0 {
+	if len(missing) == 0 && len(stale) == 0 {
 		return false, nil
 	}
 
@@ -405,12 +531,27 @@ func (th *TriageHandler) LabelTriage(t *api.Triage) (bool, error) {
 		return false, err
 	}
 
-	if _, _, err := th.client.Issues.AddLabelsToIssue(
-		context.Background(), th.options.Org, th.options.Repo, nr, missing,
-	); err != nil {
-		return false, fmt.Errorf("adding labels to issue #%d: %w", nr, err)
+	ctx := context.Background()
+	if len(missing) > 0 {
+		if err := th.ensureLabels(ctx, missing); err != nil {
+			return false, err
+		}
+		if _, _, err := th.client.Issues.AddLabelsToIssue(
+			ctx, th.options.Org, th.options.Repo, nr, missing,
+		); err != nil {
+			return false, fmt.Errorf("adding labels to issue #%d: %w", nr, err)
+		}
+		t.Labels = append(t.Labels, missing...)
 	}
-	t.Labels = append(t.Labels, missing...)
+
+	for _, label := range stale {
+		if _, err := th.client.Issues.RemoveLabelForIssue(
+			ctx, th.options.Org, th.options.Repo, nr, label,
+		); err != nil {
+			return false, fmt.Errorf("removing label %q from issue #%d: %w", label, nr, err)
+		}
+		t.Labels = slices.DeleteFunc(t.Labels, func(l string) bool { return l == label })
+	}
 	return true, nil
 }
 

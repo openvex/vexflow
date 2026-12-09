@@ -114,10 +114,6 @@ func (mgr *Manager) UpdateBranchFlowWithScan(branch *api.Branch) error {
 		return fmt.Errorf("listing open triage processes: %w", err)
 	}
 
-	if err := mgr.labelTriages(triages); err != nil {
-		return err
-	}
-
 	// Update the open triage cases
 	newTriages, err := mgr.impl.OpenNewTriages(mgr.triageBackend, branch, vulns, triages)
 	if err != nil {
@@ -130,6 +126,11 @@ func (mgr *Manager) UpdateBranchFlowWithScan(branch *api.Branch) error {
 		return fmt.Errorf("refreshing open triage processes: %w", err)
 	}
 	logrus.Infof("Updated the description of %d open triage processes", refreshed)
+
+	// Label after refreshing: the severity labels need the scan data
+	if err := mgr.labelTriages(triages); err != nil {
+		return err
+	}
 
 	// TODO(puerco): Here any vulns that disappeared that have a triage
 	// need to be closed.

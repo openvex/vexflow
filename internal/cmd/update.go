@@ -175,6 +175,7 @@ func addUpdate(parentCmd *cobra.Command) {
 				github.WithTriageOrg(backendOrg),
 				github.WithTriageRepo(backendRepo),
 				github.WithRepoLabelPrefix(opts.RepoLabelPrefix),
+				github.WithSeverityLabelPrefix(opts.SeverityPrefix),
 				github.WithTriageAuthor(opts.TriageAuthor),
 			)
 			if err != nil {

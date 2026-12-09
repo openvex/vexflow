@@ -76,6 +76,15 @@ every run. The label prefix can be changed with the
 `--repo-label-prefix` flag or the `repo_label_prefix` key of the
 configuration file; setting it to an empty string turns the labels off.
 
+After each scan, vexflow also labels the open triage issues with the
+severity of their vulnerability when the scanner knows it:
+`severity/critical`, `severity/high`, `severity/medium` or
+`severity/low`, colored from red to green. If the severity changes, the
+label is replaced. The prefix can be changed with the
+`--severity-label-prefix` flag; setting it to an empty string turns
+these labels off. vexflow creates the labels it needs in the triage
+repository and leaves the ones already defined there as they are.
+
 Anyone can open issues and comment in a public triage repository, so
 vexflow only takes as triages the issues it opened itself, and only
 trusts the notices of published statements it wrote itself. By default

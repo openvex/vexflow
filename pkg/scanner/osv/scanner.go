@@ -6,6 +6,8 @@ package osv
 import (
 	"errors"
 	"fmt"
+	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/google/osv-scanner/v2/pkg/models"
@@ -80,11 +82,33 @@ func (s *Scanner) ingestScanResults(results *models.VulnerabilityResults) ([]*ap
 					Summary:   result.Packages[i].Vulnerabilities[j].GetSummary(),
 					Details:   result.Packages[i].Vulnerabilities[j].GetDetails(),
 					Component: pkg,
+					Severity: groupSeverity(
+						result.Packages[i].Groups, result.Packages[i].Vulnerabilities[j].GetId(),
+					),
 				})
 			}
 		}
 	}
 	return ret, nil
+}
+
+// groupSeverity returns the severity of a vulnerability from the group the
+// scanner put it in. The scanner groups the records that are aliases of each
+// other and scores the group with the highest CVSS score among them, so a
+// record with no score of its own (as those of the Go database) gets the one
+// of its aliases.
+func groupSeverity(groups []models.GroupInfo, id string) api.Severity {
+	for i := range groups {
+		if !slices.Contains(groups[i].IDs, id) {
+			continue
+		}
+		score, err := strconv.ParseFloat(groups[i].MaxSeverity, 64)
+		if err != nil {
+			return ""
+		}
+		return api.SeverityFromScore(score)
+	}
+	return ""
 }
 
 func osvPackageToPackage(opkg *models.PackageInfo) (*api.Package, error) {
