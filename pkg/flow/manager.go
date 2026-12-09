@@ -251,6 +251,13 @@ func (mgr *Manager) PublishStatements(triages []*api.Triage) error {
 			continue
 		}
 
+		// Statements that don't conclude the triage (under_investigation)
+		// send it back to wait for the final assessment.
+		if cmd := t.LastCommand(); cmd != nil && cmd.KeepsTriageOpen() {
+			t.Status = api.StatusWaitingForAsessment
+			continue
+		}
+
 		// Close the triage now that the notice is published
 		if err := mgr.triageBackend.CloseTriage(t); err != nil {
 			errs = append(errs, err)

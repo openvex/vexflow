@@ -18,6 +18,8 @@ import (
 	api "github.com/openvex/vexflow/pkg/api/v1"
 )
 
+const testApprover = "alice"
+
 // TestReadTriageStatusAllComments checks that the triage status takes into
 // account the comments beyond the first page the API returns.
 func TestReadTriageStatusAllComments(t *testing.T) {
@@ -37,7 +39,7 @@ func TestReadTriageStatusAllComments(t *testing.T) {
 		comments = append(comments, &gogithub.IssueComment{
 			ID:        gogithub.Int64(int64(i + 1)),
 			Body:      &body,
-			User:      &gogithub.User{Login: gogithub.String("alice")},
+			User:      &gogithub.User{Login: gogithub.String(testApprover)},
 			CreatedAt: &gogithub.Timestamp{Time: time.Unix(int64(1700000000+i), 0)},
 		})
 	}
@@ -79,7 +81,7 @@ func TestReadTriageStatusAllComments(t *testing.T) {
 	th := &TriageHandler{
 		options: Options{Org: testTriageOrg, Repo: testTriageRepo},
 		client:  client,
-		Owners:  &Owners{Approvers: []string{"alice"}},
+		Owners:  &Owners{Approvers: []string{testApprover}},
 	}
 
 	all, err := th.listComments(t.Context(), 7)
@@ -92,4 +94,89 @@ func TestReadTriageStatusAllComments(t *testing.T) {
 	require.Equal(t, api.StatusWaitingForStatement, triage.Status)
 	require.NotNil(t, triage.LastCommand())
 	require.Equal(t, api.CommandAffected, triage.LastCommand().Command)
+}
+
+// TestReadTriageStatusNotices checks the status of a triage after a statement
+// is published: it is done, unless the statement was under_investigation.
+func TestReadTriageStatusNotices(t *testing.T) {
+	t.Parallel()
+
+	command := func(cmd string) *api.Triage {
+		return &api.Triage{
+			Vulnerability: &api.Vulnerability{ID: testVulnID},
+			SlashCommands: []*api.SlashCommand{{Command: cmd, AuthorHandle: testApprover}},
+		}
+	}
+	notice := func(cmd string) string {
+		body, err := generatePublishNoticeComment(command(cmd), &api.StatementNotice{StatementID: "abc"})
+		require.NoError(t, err)
+		return body
+	}
+
+	// The notice tells the maintainer what happens to the issue
+	require.Contains(t, notice(api.CommandUnderInvestigation), "this issue will stay open")
+	require.Contains(t, notice(api.CommandAffected), "This issue will now be closed")
+
+	for _, tc := range []struct {
+		name     string
+		comments []string
+		expect   api.TriageStatus
+	}{
+		{"no-comments", nil, api.StatusWaitingForAsessment},
+		{"assessed", []string{api.CommandAffected}, api.StatusWaitingForStatement},
+		{"published", []string{api.CommandAffected, notice(api.CommandAffected)}, api.StatusWaitingForClose},
+		{"investigating", []string{api.CommandUnderInvestigation}, api.StatusWaitingForStatement},
+		{
+			"investigating-published",
+			[]string{api.CommandUnderInvestigation, notice(api.CommandUnderInvestigation)},
+			api.StatusWaitingForAsessment,
+		},
+		{
+			"investigating-then-assessed",
+			[]string{api.CommandUnderInvestigation, notice(api.CommandUnderInvestigation), api.CommandFixed},
+			api.StatusWaitingForStatement,
+		},
+		{
+			"investigating-then-published",
+			[]string{
+				api.CommandUnderInvestigation, notice(api.CommandUnderInvestigation),
+				api.CommandFixed, notice(api.CommandFixed),
+			},
+			api.StatusWaitingForClose,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			comments := make([]*gogithub.IssueComment, 0, len(tc.comments))
+			for i := range tc.comments {
+				comments = append(comments, &gogithub.IssueComment{
+					ID:        gogithub.Int64(int64(i + 1)),
+					Body:      &tc.comments[i],
+					User:      &gogithub.User{Login: gogithub.String(testApprover)},
+					CreatedAt: &gogithub.Timestamp{Time: time.Unix(int64(1700000000+i), 0)},
+				})
+			}
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				if err := json.NewEncoder(w).Encode(comments); err != nil {
+					http.Error(w, err.Error(), http.StatusInternalServerError)
+				}
+			}))
+			defer server.Close()
+
+			client := gogithub.NewClient(server.Client())
+			baseURL, err := url.Parse(server.URL + "/")
+			require.NoError(t, err)
+			client.BaseURL = baseURL
+
+			th := &TriageHandler{
+				options: Options{Org: testTriageOrg, Repo: testTriageRepo},
+				client:  client,
+				Owners:  &Owners{Approvers: []string{testApprover}},
+			}
+
+			triage := &api.Triage{BackendID: "7"}
+			require.NoError(t, th.ReadTriageStatus(triage))
+			require.Equal(t, tc.expect, triage.Status)
+		})
+	}
 }

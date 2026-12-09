@@ -139,6 +139,19 @@ __Example Comment:__
 
 > `+"`"+`/fixed`+"`"+`
 
+### 🏷️ Under Investigation
+
+If you need more time to determine the impact, issue an
+`+"`"+`under_investigation`+"`"+` statement to let users know the vulnerability
+is being looked into. This issue will stay open, waiting for one of the other
+slash commands with the final assessment.
+
+`+"`"+`/under_investigation`+"`"+`
+
+__Example Comment:__
+
+> `+"`"+`/under_investigation`+"`"+`
+
 ### Handling This Issue
 
 Closing this issue will stop the triage process. Once closed, vexflow will not
@@ -176,9 +189,15 @@ func generatePublishNoticeComment(t *api.Triage, notice *api.StatementNotice) (s
 
 	comment := fmt.Sprintf("Thanks for the assessment%s!\n\n", author)
 	comment += fmt.Sprintf("A VEX statement has been published capturing your review of the impact of %s ", t.Vulnerability.ID)
-	comment += "on the project. This issue will now be closed and no further action is needed.\n\n"
-	comment += "If the exploitability status changes, feel free to open this issue again and "
-	comment += "issue a new slash command to update the VEX status.\n"
+	if cmd := t.LastCommand(); cmd != nil && cmd.KeepsTriageOpen() {
+		comment += "on the project. As it is still under investigation, this issue will stay open.\n\n"
+		comment += "When you know the impact of the vulnerability, issue a new slash command "
+		comment += "with the final assessment to update the VEX status.\n"
+	} else {
+		comment += "on the project. This issue will now be closed and no further action is needed.\n\n"
+		comment += "If the exploitability status changes, feel free to open this issue again and "
+		comment += "issue a new slash command to update the VEX status.\n"
+	}
 	comment += dataBlock
 
 	return comment, nil

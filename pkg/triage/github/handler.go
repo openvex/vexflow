@@ -502,8 +502,15 @@ func (th *TriageHandler) ReadTriageStatus(t *api.Triage) error {
 		}
 		if notice != nil {
 			currentStatus = api.StatusWaitingForClose
-			if lastSlashcommand != nil && lastSlashcommand.Notice == nil {
-				lastSlashcommand.Notice = notice
+			if lastSlashcommand != nil {
+				if lastSlashcommand.Notice == nil {
+					lastSlashcommand.Notice = notice
+				}
+				// Statements that don't conclude the triage send it back
+				// to wait for a new assessment.
+				if lastSlashcommand.KeepsTriageOpen() {
+					currentStatus = api.StatusWaitingForAsessment
+				}
 			}
 		}
 	}
