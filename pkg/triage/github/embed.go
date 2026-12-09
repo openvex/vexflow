@@ -28,9 +28,13 @@ func repoSlug(branch *api.Branch) string {
 	return strings.TrimPrefix(branch.Repository, "github.com/")
 }
 
-// generateIssueTitle returns the title of a triage issue. It names the
-// repository and branch as the triage repository can track many of them.
-func generateIssueTitle(branch *api.Branch, vuln *api.Vulnerability) string {
+// generateIssueTitle returns the title of a triage issue. When the triage
+// repository tracks more than one repository (manyRepos), the title names the
+// repository and branch to tell the triages apart.
+func generateIssueTitle(branch *api.Branch, vuln *api.Vulnerability, manyRepos bool) string {
+	if !manyRepos {
+		return fmt.Sprintf("%s: VEX Exploitability Triage", vuln.ID)
+	}
 	return fmt.Sprintf("%s in %s@%s: VEX Exploitability Triage", vuln.ID, repoSlug(branch), branch.Name)
 }
 

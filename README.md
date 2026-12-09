@@ -63,10 +63,11 @@ look for information about the authorized maintainers. The
 triage repo can be overwritten using the `--triage-repo` 
 flag.
 
-As the triage repository can track many projects, vexflow labels each
-triage issue with the name of the repository it is for (`repo:name`), so
-that the issues can be filtered. Labels missing from existing issues are
-added on every run. The label prefix can be changed with the
+When the triage repository tracks more than one project, vexflow names
+the repository in the title of each triage issue and labels it with the
+name of the repository it is for (`repo:name`), so that the issues can be
+filtered. Titles and labels of existing issues are brought up to date on
+every run. The label prefix can be changed with the
 `--repo-label-prefix` flag or the `repo_label_prefix` key of the
 configuration file; setting it to an empty string turns the labels off.
 

@@ -62,6 +62,50 @@ type TriageHandler struct {
 	options Options
 	Owners  *Owners
 	client  *gogithub.Client
+
+	// repos are the repositories that have triages in the triage repository.
+	// It is nil until the issues are read.
+	repos map[string]struct{}
+}
+
+// embeddedRepo returns the repository a triage read from an issue is for.
+func embeddedRepo(embedded *EmbeddedMessage) string {
+	if embedded.Branch != nil && embedded.Branch.Repository != "" {
+		return embedded.Branch.Repository
+	}
+	if i := strings.LastIndex(embedded.BranchID, "@"); i >= 0 {
+		return embedded.BranchID[:i]
+	}
+	return embedded.BranchID
+}
+
+// tracksManyRepos returns true when the triage repository holds triages for
+// more repositories than the one of the branch. Only then the issues need to
+// tell which repository they are for in their title and labels.
+func (th *TriageHandler) tracksManyRepos(branch *api.Branch) (bool, error) {
+	if th.repos == nil {
+		issues, err := th.listIssues(context.Background())
+		if err != nil {
+			return false, fmt.Errorf(
+				"fetching issues from %s/%s: %w", th.options.Org, th.options.Repo, err,
+			)
+		}
+		repos := map[string]struct{}{}
+		for _, i := range issues {
+			// Issues we cannot parse don't count
+			if embedded, err := extractEmbeddedMessage(i); err == nil && embedded != nil {
+				repos[embeddedRepo(embedded)] = struct{}{}
+			}
+		}
+		th.repos = repos
+	}
+
+	for repo := range th.repos {
+		if repo != "" && repo != branch.Repository {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 // ReadStatusList
@@ -98,6 +142,7 @@ func (th *TriageHandler) ListBranchTriages(branch *api.Branch) ([]*api.Triage, e
 	}
 
 	ret := []*api.Triage{}
+	repos := map[string]struct{}{}
 	logrus.Debugf("backend returned %d issues", len(issues))
 
 	for _, i := range issues {
@@ -110,6 +155,8 @@ func (th *TriageHandler) ListBranchTriages(branch *api.Branch) ([]*api.Triage, e
 		if embedded == nil {
 			continue
 		}
+
+		repos[embeddedRepo(embedded)] = struct{}{}
 
 		if i.GetState() == "closed" {
 			embedded.Status = api.StatusClosed
@@ -133,6 +180,7 @@ func (th *TriageHandler) ListBranchTriages(branch *api.Branch) ([]*api.Triage, e
 			ret = append(ret, &embedded.Triage)
 		}
 	}
+	th.repos = repos
 	return ret, nil
 }
 
@@ -202,9 +250,14 @@ func (th *TriageHandler) CreateTriage(branch *api.Branch, vuln *api.Vulnerabilit
 		return nil, fmt.Errorf("generating traige message: %w", err)
 	}
 
+	manyRepos, err := th.tracksManyRepos(branch)
+	if err != nil {
+		return nil, err
+	}
+
 	// Call the GitHub API to create the issue
-	title := generateIssueTitle(branch, vuln)
-	labels := th.triageLabels(branch)
+	title := generateIssueTitle(branch, vuln, manyRepos)
+	labels := th.triageLabels(branch, manyRepos)
 	issue, _, err := th.client.Issues.Create(context.Background(), th.options.Org, th.options.Repo, &gogithub.IssueRequest{
 		Title:  &title,
 		Body:   &body,
@@ -229,8 +282,10 @@ func (th *TriageHandler) CreateTriage(branch *api.Branch, vuln *api.Vulnerabilit
 }
 
 // triageLabels returns the labels the triage issues of a branch must have.
-func (th *TriageHandler) triageLabels(branch *api.Branch) []string {
-	if th.options.RepoLabelPrefix == "" || branch == nil || branch.Repository == "" {
+// The repository label is only set when the triage repository tracks more
+// than one repository (manyRepos).
+func (th *TriageHandler) triageLabels(branch *api.Branch, manyRepos bool) []string {
+	if !manyRepos || th.options.RepoLabelPrefix == "" || branch == nil || branch.Repository == "" {
 		return []string{}
 	}
 
@@ -251,8 +306,17 @@ func (th *TriageHandler) triageLabels(branch *api.Branch) []string {
 // missing. Labels that don't exist in the triage repository are created by
 // GitHub when they are first used. Returns true if labels were added.
 func (th *TriageHandler) LabelTriage(t *api.Triage) (bool, error) {
+	if t.Branch == nil {
+		return false, nil
+	}
+
+	manyRepos, err := th.tracksManyRepos(t.Branch)
+	if err != nil {
+		return false, err
+	}
+
 	missing := []string{}
-	for _, label := range th.triageLabels(t.Branch) {
+	for _, label := range th.triageLabels(t.Branch, manyRepos) {
 		// GitHub label names are case insensitive
 		if !slices.ContainsFunc(t.Labels, func(l string) bool {
 			return strings.EqualFold(l, label)
@@ -297,6 +361,11 @@ func (th *TriageHandler) RefreshTriage(t *api.Triage, vuln *api.Vulnerability) (
 		return false, fmt.Errorf("generating triage message: %w", err)
 	}
 
+	manyRepos, err := th.tracksManyRepos(t.Branch)
+	if err != nil {
+		return false, err
+	}
+
 	issue, _, err := th.client.Issues.Get(context.Background(), th.options.Org, th.options.Repo, nr)
 	if err != nil {
 		return false, fmt.Errorf("fetching issue #%d: %w", nr, err)
@@ -304,7 +373,7 @@ func (th *TriageHandler) RefreshTriage(t *api.Triage, vuln *api.Vulnerability) (
 
 	// Only send the fields that changed
 	edit := &gogithub.IssueRequest{}
-	if title := generateIssueTitle(t.Branch, vuln); issue.GetTitle() != title {
+	if title := generateIssueTitle(t.Branch, vuln, manyRepos); issue.GetTitle() != title {
 		edit.Title = &title
 	}
 	if normalizeBody(issue.GetBody()) != normalizeBody(body) {

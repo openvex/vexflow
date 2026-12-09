@@ -19,8 +19,9 @@ type Options struct {
 
 	// RepoLabelPrefix is the prefix of the label added to each triage issue to
 	// tell which repository it is for. The label is the prefix followed by
-	// the repository name (without the organization). When empty, issues are
-	// not labeled.
+	// the repository name (without the organization). Issues are only labeled
+	// when the triage repository tracks more than one repository. When empty,
+	// issues are never labeled.
 	RepoLabelPrefix string
 
 	// Labels

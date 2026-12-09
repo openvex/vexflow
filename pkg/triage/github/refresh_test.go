@@ -36,27 +36,38 @@ func TestRefreshTriage(t *testing.T) {
 	current, err := (&TriageHandler{}).generateIssueBody(branch, newVuln())
 	require.NoError(t, err)
 
-	currentTitle := generateIssueTitle(branch, newVuln())
-	require.Equal(t, testVulnID+" in example/project@main: VEX Exploitability Triage", currentTitle)
+	manyTitle := generateIssueTitle(branch, newVuln(), true)
+	require.Equal(t, testVulnID+" in example/project@main: VEX Exploitability Triage", manyTitle)
+	singleTitle := generateIssueTitle(branch, newVuln(), false)
+	require.Equal(t, testVulnID+": VEX Exploitability Triage", singleTitle)
+
+	// Repositories with triages in the triage repository
+	single := []string{testRepository}
+	many := []string{testRepository, testOtherRepository}
 	require.Contains(t, current, "branch of [example/project](https://github.com/example/project)")
 
 	noChange := func(*api.Vulnerability) {}
 	for _, tc := range []struct {
 		name        string
+		repos       []string
+		expectTitle string
 		storedTitle string
 		stored      string
 		mutate      func(*api.Vulnerability)
 		newTitle    bool
 		newBody     bool
 	}{
-		{"unchanged", currentTitle, current, noChange, false, false},
-		{"unchanged-crlf", currentTitle, strings.ReplaceAll(current, "\n", "\r\n"), noChange, false, false},
-		{"unchanged-trimmed", currentTitle, strings.TrimSpace(current), noChange, false, false},
-		{"visible-data-changed", currentTitle, current, func(v *api.Vulnerability) { v.Summary = "A better summary" }, false, true},
-		{"hidden-data-changed", currentTitle, current, func(v *api.Vulnerability) { v.Aliases = append(v.Aliases, "GO-2025-0001") }, false, true},
-		{"body-tampered", currentTitle, "nothing to see here", noChange, false, true},
-		{"old-title", testVulnID + ": VEX Exploitability Triage", current, noChange, true, false},
-		{"old-title-and-body", "something else", "nothing to see here", noChange, true, true},
+		{"unchanged", many, manyTitle, manyTitle, current, noChange, false, false},
+		{"unchanged-crlf", many, manyTitle, manyTitle, strings.ReplaceAll(current, "\n", "\r\n"), noChange, false, false},
+		{"unchanged-trimmed", many, manyTitle, manyTitle, strings.TrimSpace(current), noChange, false, false},
+		{"visible-data-changed", many, manyTitle, manyTitle, current, func(v *api.Vulnerability) { v.Summary = "A better summary" }, false, true},
+		{"hidden-data-changed", many, manyTitle, manyTitle, current, func(v *api.Vulnerability) { v.Aliases = append(v.Aliases, "GO-2025-0001") }, false, true},
+		{"body-tampered", many, manyTitle, manyTitle, "nothing to see here", noChange, false, true},
+		{"single-to-many", many, manyTitle, singleTitle, current, noChange, true, false},
+		{"title-and-body", many, manyTitle, "something else", "nothing to see here", noChange, true, true},
+		{"single-unchanged", single, singleTitle, singleTitle, current, noChange, false, false},
+		{"single-no-triages-yet", []string{}, singleTitle, singleTitle, current, noChange, false, false},
+		{"single-named", single, singleTitle, manyTitle, current, noChange, true, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -94,8 +105,12 @@ func TestRefreshTriage(t *testing.T) {
 			require.NoError(t, err)
 
 			th := &TriageHandler{
-				options: Options{Org: "example", Repo: ".vexflow"},
+				options: Options{Org: testTriageOrg, Repo: testTriageRepo},
 				client:  client,
+				repos:   map[string]struct{}{},
+			}
+			for _, repo := range tc.repos {
+				th.repos[repo] = struct{}{}
 			}
 
 			vuln := newVuln()
@@ -114,7 +129,7 @@ func TestRefreshTriage(t *testing.T) {
 			// Only the fields that changed are sent
 			require.NotNil(t, edited)
 			if tc.newTitle {
-				require.Equal(t, currentTitle, edited.GetTitle())
+				require.Equal(t, tc.expectTitle, edited.GetTitle())
 			} else {
 				require.Nil(t, edited.Title)
 			}
