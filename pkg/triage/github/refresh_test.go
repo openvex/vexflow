@@ -36,29 +36,38 @@ func TestRefreshTriage(t *testing.T) {
 	current, err := (&TriageHandler{}).generateIssueBody(branch, newVuln())
 	require.NoError(t, err)
 
+	currentTitle := generateIssueTitle(branch, newVuln())
+	require.Equal(t, testVulnID+" in example/project@main: VEX Exploitability Triage", currentTitle)
+	require.Contains(t, current, "branch of [example/project](https://github.com/example/project)")
+
+	noChange := func(*api.Vulnerability) {}
 	for _, tc := range []struct {
-		name       string
-		stored     string
-		mutate     func(*api.Vulnerability)
-		mustUpdate bool
+		name        string
+		storedTitle string
+		stored      string
+		mutate      func(*api.Vulnerability)
+		newTitle    bool
+		newBody     bool
 	}{
-		{"unchanged", current, func(*api.Vulnerability) {}, false},
-		{"unchanged-crlf", strings.ReplaceAll(current, "\n", "\r\n"), func(*api.Vulnerability) {}, false},
-		{"unchanged-trimmed", strings.TrimSpace(current), func(*api.Vulnerability) {}, false},
-		{"visible-data-changed", current, func(v *api.Vulnerability) { v.Summary = "A better summary" }, true},
-		{"hidden-data-changed", current, func(v *api.Vulnerability) { v.Aliases = append(v.Aliases, "GO-2025-0001") }, true},
-		{"body-tampered", "nothing to see here", func(*api.Vulnerability) {}, true},
+		{"unchanged", currentTitle, current, noChange, false, false},
+		{"unchanged-crlf", currentTitle, strings.ReplaceAll(current, "\n", "\r\n"), noChange, false, false},
+		{"unchanged-trimmed", currentTitle, strings.TrimSpace(current), noChange, false, false},
+		{"visible-data-changed", currentTitle, current, func(v *api.Vulnerability) { v.Summary = "A better summary" }, false, true},
+		{"hidden-data-changed", currentTitle, current, func(v *api.Vulnerability) { v.Aliases = append(v.Aliases, "GO-2025-0001") }, false, true},
+		{"body-tampered", currentTitle, "nothing to see here", noChange, false, true},
+		{"old-title", testVulnID + ": VEX Exploitability Triage", current, noChange, true, false},
+		{"old-title-and-body", "something else", "nothing to see here", noChange, true, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 
-			var edited *string
+			var edited *gogithub.IssueRequest
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if r.URL.Path != "/repos/example/.vexflow/issues/7" {
 					http.NotFound(w, r)
 					return
 				}
-				body := tc.stored
+				title, body := tc.storedTitle, tc.stored
 				if r.Method == http.MethodPatch {
 					data, err := io.ReadAll(r.Body)
 					if err != nil {
@@ -70,11 +79,10 @@ func TestRefreshTriage(t *testing.T) {
 						http.Error(w, err.Error(), http.StatusBadRequest)
 						return
 					}
-					edited = req.Body
-					body = req.GetBody()
+					edited = req
 				}
 				if err := json.NewEncoder(w).Encode(&gogithub.Issue{
-					Number: gogithub.Int(7), Body: &body,
+					Number: gogithub.Int(7), Title: &title, Body: &body,
 				}); err != nil {
 					http.Error(w, err.Error(), http.StatusInternalServerError)
 				}
@@ -97,13 +105,24 @@ func TestRefreshTriage(t *testing.T) {
 
 			updated, err := th.RefreshTriage(&api.Triage{BackendID: "7", Branch: branch}, vuln)
 			require.NoError(t, err)
-			require.Equal(t, tc.mustUpdate, updated)
-			if !tc.mustUpdate {
+			require.Equal(t, tc.newTitle || tc.newBody, updated)
+			if !updated {
 				require.Nil(t, edited)
 				return
 			}
+
+			// Only the fields that changed are sent
 			require.NotNil(t, edited)
-			require.Equal(t, expected, *edited)
+			if tc.newTitle {
+				require.Equal(t, currentTitle, edited.GetTitle())
+			} else {
+				require.Nil(t, edited.Title)
+			}
+			if tc.newBody {
+				require.Equal(t, expected, edited.GetBody())
+			} else {
+				require.Nil(t, edited.Body)
+			}
 		})
 	}
 }

@@ -196,7 +196,7 @@ func (th *TriageHandler) CreateTriage(branch *api.Branch, vuln *api.Vulnerabilit
 	}
 
 	// Call the GitHub API to create the issue
-	title := fmt.Sprintf("%s: VEX Exploitability Triage", vuln.ID)
+	title := generateIssueTitle(branch, vuln)
 	issue, _, err := th.client.Issues.Create(context.Background(), th.options.Org, th.options.Repo, &gogithub.IssueRequest{
 		Title: &title,
 		Body:  &body,
@@ -219,10 +219,10 @@ func (th *TriageHandler) CreateTriage(branch *api.Branch, vuln *api.Vulnerabilit
 	}, nil
 }
 
-// RefreshTriage regenerates the body of the triage issue from the latest data
-// of the vulnerability, including the embedded machine readable data. The
-// issue is only edited when the new body differs from the one it has. Returns
-// true when the issue was edited.
+// RefreshTriage regenerates the title and body of the triage issue from the
+// latest data of the vulnerability, including the embedded machine readable
+// data. The issue is only edited when either differs from what the issue has.
+// Returns true when the issue was edited.
 func (th *TriageHandler) RefreshTriage(t *api.Triage, vuln *api.Vulnerability) (bool, error) {
 	nr, err := getIssueNumber(t)
 	if err != nil {
@@ -243,14 +243,20 @@ func (th *TriageHandler) RefreshTriage(t *api.Triage, vuln *api.Vulnerability) (
 		return false, fmt.Errorf("fetching issue #%d: %w", nr, err)
 	}
 
-	if normalizeBody(issue.GetBody()) == normalizeBody(body) {
+	// Only send the fields that changed
+	edit := &gogithub.IssueRequest{}
+	if title := generateIssueTitle(t.Branch, vuln); issue.GetTitle() != title {
+		edit.Title = &title
+	}
+	if normalizeBody(issue.GetBody()) != normalizeBody(body) {
+		edit.Body = &body
+	}
+	if edit.Title == nil && edit.Body == nil {
 		return false, nil
 	}
 
-	if _, _, err := th.client.Issues.Edit(context.Background(), th.options.Org, th.options.Repo, nr, &gogithub.IssueRequest{
-		Body: &body,
-	}); err != nil {
-		return false, fmt.Errorf("updating body of issue #%d: %w", nr, err)
+	if _, _, err := th.client.Issues.Edit(context.Background(), th.options.Org, th.options.Repo, nr, edit); err != nil {
+		return false, fmt.Errorf("updating issue #%d: %w", nr, err)
 	}
 	return true, nil
 }
