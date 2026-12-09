@@ -188,7 +188,7 @@ func (mgr *Manager) UpdateBranchFlow(branch *api.Branch) error {
 	}
 
 	// Classify the triages depending on their status
-	waitClose, waitStatement, waitAssessment := mgr.impl.ClassifyTriages(triages)
+	waitAssessment, waitStatement, waitClose := mgr.impl.ClassifyTriages(triages)
 	logrus.Infof(
 		"Triage Status: [%d To Assess] [%d To VEX] [%d To Close]",
 		len(waitAssessment), len(waitStatement), len(waitClose),
