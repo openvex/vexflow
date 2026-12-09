@@ -51,8 +51,10 @@ jobs:
 
       - name: Generate SBOM
         id: sbom
-        uses: carabiner-dev/actions/unpack/sbom@2f56fd66c5ef961f72bca3dbacbbfbd9acc717ee # v1.3.2
+        uses: carabiner-dev/actions/sbom/source@2f56fd66c5ef961f72bca3dbacbbfbd9acc717ee # v1.3.2
         with:
+          # Keep publishing SPDX 2.3, the new action defaults to SPDX 3.
+          format: spdx
           push-to-release: ${{ steps.tag.outputs.tag_name }}
         env:
           GH_TOKEN: ${{ github.token }}
