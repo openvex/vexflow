@@ -316,6 +316,9 @@ func (di *defaultImplementation) RefreshTriages(backend api.TriageBackend, vulns
 			continue
 		}
 
+		// The severity is not stored with the triage, take it from the scan
+		t.Vulnerability.Severity = vuln.Severity
+
 		changed, err := backend.RefreshTriage(t, vuln)
 		if err != nil {
 			return updated, fmt.Errorf("refreshing triage of %s: %w", t.Vulnerability.ID, err)

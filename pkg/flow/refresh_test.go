@@ -101,6 +101,9 @@ func TestRefreshTriages(t *testing.T) {
 		newTriage("5", "CVE-2025-0005", api.StatusWaitingForAsessment),
 	}
 
+	scanned[1].Severity = api.SeverityHigh
+	scanned[3].Severity = api.SeverityLow
+
 	backend := &refreshBackend{
 		changed:   map[string]bool{"1": true, "3": true},
 		refreshed: map[string]*api.Vulnerability{},
@@ -117,6 +120,12 @@ func TestRefreshTriages(t *testing.T) {
 
 	// The backend gets the vulnerability from the scan, not the triage's
 	require.Equal(t, "fresh one", backend.refreshed["1"].Summary)
+
+	// The triages take the severity the scan found, the ones that are not
+	// refreshed don't
+	require.Empty(t, triages[0].Vulnerability.Severity)
+	require.Equal(t, api.SeverityHigh, triages[1].Vulnerability.Severity)
+	require.Empty(t, triages[3].Vulnerability.Severity)
 
 	backend.err = errors.New("backend down")
 	_, err = (&defaultImplementation{}).RefreshTriages(backend, scanned, triages)

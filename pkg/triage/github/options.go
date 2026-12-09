@@ -11,6 +11,10 @@ type fnOption = func(*TriageHandler) error
 // repository a triage issue is for.
 const DefaultRepoLabelPrefix = "repo:"
 
+// DefaultSeverityLabelPrefix is the default prefix of the label that marks
+// the severity of the vulnerability of a triage issue.
+const DefaultSeverityLabelPrefix = "severity/"
+
 // DefaultTriageAuthor is the account vexflow writes the triage issues and the
 // publish notices as: the identity of the token GitHub Actions hands to a
 // workflow.
@@ -30,6 +34,12 @@ type Options struct {
 	// when the triage repository tracks more than one repository. When empty,
 	// issues are never labeled.
 	RepoLabelPrefix string
+
+	// SeverityLabelPrefix is the prefix of the label added to each triage
+	// issue with the severity of its vulnerability, when the scanner knows
+	// it. The label is the prefix followed by the severity (critical, high,
+	// medium or low). When empty, issues are not labeled with the severity.
+	SeverityLabelPrefix string
 
 	// TriageAuthor is the login of the account vexflow runs as in the triage
 	// repository. Only the issues and the publish notices written by it are
@@ -63,6 +73,16 @@ func WithTriageRepo(repo string) fnOption {
 func WithRepoLabelPrefix(prefix string) fnOption {
 	return func(th *TriageHandler) error {
 		th.options.RepoLabelPrefix = prefix
+		return nil
+	}
+}
+
+// WithSeverityLabelPrefix sets the prefix of the label that marks the
+// severity of the vulnerability of a triage issue. An empty prefix turns the
+// label off.
+func WithSeverityLabelPrefix(prefix string) fnOption {
+	return func(th *TriageHandler) error {
+		th.options.SeverityLabelPrefix = prefix
 		return nil
 	}
 }

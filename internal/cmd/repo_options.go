@@ -22,6 +22,7 @@ type repoOptions struct {
 	RepoSlug        string
 	TriageRepo      string
 	RepoLabelPrefix string
+	SeverityPrefix  string
 	TriageAuthor    string
 	UseSSH          bool
 }
@@ -77,6 +78,10 @@ func (to *repoOptions) AddFlags(cmd *cobra.Command) {
 	cmd.PersistentFlags().StringVar(
 		&to.RepoLabelPrefix, repoLabelPrefixFlag, github.DefaultRepoLabelPrefix,
 		"prefix of the label marking the repository of a triage issue (empty to not label)",
+	)
+	cmd.PersistentFlags().StringVar(
+		&to.SeverityPrefix, "severity-label-prefix", github.DefaultSeverityLabelPrefix,
+		"prefix of the label marking the severity of the vulnerability of a triage issue (empty to not label)",
 	)
 	cmd.PersistentFlags().StringVar(
 		&to.TriageAuthor, "triage-author", github.DefaultTriageAuthor,

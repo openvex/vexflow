@@ -96,10 +96,12 @@ func newLabelTestHandler(t *testing.T, prefix string, repos ...string) (th *Tria
 	require.NoError(t, err)
 	client.BaseURL = baseURL
 
+	// The labels are already defined in the triage repository
 	th = &TriageHandler{
 		options: Options{Org: testTriageOrg, Repo: testTriageRepo, RepoLabelPrefix: prefix},
 		client:  client,
 		repos:   map[string]struct{}{},
+		labels:  map[string]struct{}{testRepoLabel: {}},
 	}
 	for _, repo := range repos {
 		th.repos[repo] = struct{}{}
