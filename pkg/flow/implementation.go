@@ -60,6 +60,12 @@ type managerImplementation interface {
 	// at any point.
 	OpenNewTriages(api.TriageBackend, *api.Branch, []*api.Vulnerability, []*api.Triage) ([]*api.Triage, error)
 
+	// RefreshTriages rewrites the description of the open triages whose
+	// vulnerability is still in the scan results, to pick up new vulnerability
+	// data and changes to the embedded metadata. Returns the number of triages
+	// the backend had to rewrite.
+	RefreshTriages(api.TriageBackend, []*api.Vulnerability, []*api.Triage) (int, error)
+
 	// TriagesToVexDocument converts a list of triages needing a statement to
 	// a VEX document ready to publish to an attestations store.
 	TriagesToVexDocument([]*api.Triage) (*vex.VEX, error)
@@ -266,6 +272,39 @@ func (di *defaultImplementation) OpenNewTriages(backend api.TriageBackend, branc
 		}
 	}
 	return newTriages, nil
+}
+
+// RefreshTriages rewrites the description of the open triages whose
+// vulnerability is still in the scan results. Triages of vulnerabilities that
+// are not in the list are left alone as there is no fresh data to write. The
+// backend decides if the description changed, the function returns the number
+// of triages it rewrote.
+func (di *defaultImplementation) RefreshTriages(backend api.TriageBackend, vulns []*api.Vulnerability, triages []*api.Triage) (int, error) {
+	vulnIndex := map[string]*api.Vulnerability{}
+	for _, v := range vulns {
+		vulnIndex[fmt.Sprintf("%s::%s", v.ID, v.ComponentPurl())] = v
+	}
+
+	updated := 0
+	for _, t := range triages {
+		if t.Status == api.StatusClosed {
+			continue
+		}
+
+		vuln, ok := vulnIndex[fmt.Sprintf("%s::%s", t.Vulnerability.ID, t.Vulnerability.ComponentPurl())]
+		if !ok {
+			continue
+		}
+
+		changed, err := backend.RefreshTriage(t, vuln)
+		if err != nil {
+			return updated, fmt.Errorf("refreshing triage of %s: %w", t.Vulnerability.ID, err)
+		}
+		if changed {
+			updated++
+		}
+	}
+	return updated, nil
 }
 
 // TriagesToAttestation turns a list of triages into openvex documents and

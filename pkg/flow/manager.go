@@ -120,6 +120,13 @@ func (mgr *Manager) UpdateBranchFlowWithScan(branch *api.Branch) error {
 		return fmt.Errorf("opening new triage processes: %w", err)
 	}
 
+	// Rewrite the open triages when the data we show in them changed
+	refreshed, err := mgr.impl.RefreshTriages(mgr.triageBackend, vulns, triages)
+	if err != nil {
+		return fmt.Errorf("refreshing open triage processes: %w", err)
+	}
+	logrus.Infof("Updated the description of %d open triage processes", refreshed)
+
 	// TODO(puerco): Here any vulns that disappeared that have a triage
 	// need to be closed.
 

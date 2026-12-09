@@ -219,6 +219,49 @@ func (th *TriageHandler) CreateTriage(branch *api.Branch, vuln *api.Vulnerabilit
 	}, nil
 }
 
+// RefreshTriage regenerates the body of the triage issue from the latest data
+// of the vulnerability, including the embedded machine readable data. The
+// issue is only edited when the new body differs from the one it has. Returns
+// true when the issue was edited.
+func (th *TriageHandler) RefreshTriage(t *api.Triage, vuln *api.Vulnerability) (bool, error) {
+	nr, err := getIssueNumber(t)
+	if err != nil {
+		return false, err
+	}
+
+	if t.Branch == nil {
+		return false, fmt.Errorf("triage in issue #%d has no branch data", nr)
+	}
+
+	body, err := th.generateIssueBody(t.Branch, vuln)
+	if err != nil {
+		return false, fmt.Errorf("generating triage message: %w", err)
+	}
+
+	issue, _, err := th.client.Issues.Get(context.Background(), th.options.Org, th.options.Repo, nr)
+	if err != nil {
+		return false, fmt.Errorf("fetching issue #%d: %w", nr, err)
+	}
+
+	if normalizeBody(issue.GetBody()) == normalizeBody(body) {
+		return false, nil
+	}
+
+	if _, _, err := th.client.Issues.Edit(context.Background(), th.options.Org, th.options.Repo, nr, &gogithub.IssueRequest{
+		Body: &body,
+	}); err != nil {
+		return false, fmt.Errorf("updating body of issue #%d: %w", nr, err)
+	}
+	return true, nil
+}
+
+// normalizeBody strips the differences GitHub may introduce when storing an
+// issue body (line endings, surrounding whitespace) so that two bodies can be
+// compared.
+func normalizeBody(body string) string {
+	return strings.TrimSpace(strings.ReplaceAll(body, "\r\n", "\n"))
+}
+
 // ReadTriageStatus enriches a triage with data from the comment history
 func (th *TriageHandler) ReadTriageStatus(t *api.Triage) error {
 	if err := th.EnsureOwnersData(); err != nil {

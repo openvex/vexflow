@@ -31,6 +31,11 @@ type TriageBackend interface {
 	ListBranchTriages(*Branch) ([]*Triage, error)
 	CreateTriage(*Branch, *Vulnerability) (*Triage, error)
 	ReadTriageStatus(*Triage) error
+
+	// RefreshTriage rewrites the description of an open triage with the latest
+	// data of its vulnerability. The backend only writes when the description
+	// changed and reports if it did.
+	RefreshTriage(*Triage, *Vulnerability) (bool, error)
 	AppendPublishNotice(*Triage, *StatementNotice) error
 	CloseTriage(*Triage) error
 	CloseTriageWithMessage(*Triage, string) error
