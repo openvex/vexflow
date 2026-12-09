@@ -238,6 +238,31 @@ func (th *TriageHandler) listIssues(ctx context.Context) ([]*gogithub.Issue, err
 	return issues, nil
 }
 
+// listComments returns all the comments of an issue, oldest first.
+func (th *TriageHandler) listComments(ctx context.Context, nr int) ([]*gogithub.IssueComment, error) {
+	comments := []*gogithub.IssueComment{}
+	opts := &gogithub.IssueListCommentsOptions{
+		Sort:        gogithub.String("created"),
+		Direction:   gogithub.String("asc"),
+		ListOptions: gogithub.ListOptions{PerPage: 100},
+	}
+	for {
+		page, response, err := th.client.Issues.ListComments(
+			ctx, th.options.Org, th.options.Repo, nr, opts,
+		)
+		if err != nil {
+			return nil, fmt.Errorf("fetching comments of issue #%d: %w", nr, err)
+		}
+		comments = append(comments, page...)
+
+		if response.NextPage == 0 {
+			break
+		}
+		opts.Page = response.NextPage
+	}
+	return comments, nil
+}
+
 // CreateTriage starts a new triage for a vulnerability
 func (th *TriageHandler) CreateTriage(branch *api.Branch, vuln *api.Vulnerability) (*api.Triage, error) {
 	if vuln.ID == "" {
@@ -408,14 +433,7 @@ func (th *TriageHandler) ReadTriageStatus(t *api.Triage) error {
 	}
 
 	// Read all the issue comments
-	comments, _, err := th.client.Issues.ListComments(
-		context.Background(), th.options.Org, th.options.Repo, nr,
-		&gogithub.IssueListCommentsOptions{
-			Sort:        gogithub.String("created"),
-			Direction:   gogithub.String("asc"),
-			ListOptions: gogithub.ListOptions{PerPage: 100},
-		},
-	)
+	comments, err := th.listComments(context.Background(), nr)
 	if err != nil {
 		return fmt.Errorf("fetching issue data: %w", err)
 	}
@@ -484,8 +502,15 @@ func (th *TriageHandler) ReadTriageStatus(t *api.Triage) error {
 		}
 		if notice != nil {
 			currentStatus = api.StatusWaitingForClose
-			if lastSlashcommand != nil && lastSlashcommand.Notice == nil {
-				lastSlashcommand.Notice = notice
+			if lastSlashcommand != nil {
+				if lastSlashcommand.Notice == nil {
+					lastSlashcommand.Notice = notice
+				}
+				// Statements that don't conclude the triage send it back
+				// to wait for a new assessment.
+				if lastSlashcommand.KeepsTriageOpen() {
+					currentStatus = api.StatusWaitingForAsessment
+				}
 			}
 		}
 	}

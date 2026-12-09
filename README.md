@@ -42,6 +42,9 @@ of the recognized slash commands:
 
 After registering an assessment, `vexflow` translates the comment into an
 OpenVEX document that is signed and published to the specified location.
+The triage issue is then closed, except after `/under_investigation`: the
+statement is published but the issue stays open, waiting for one of the other
+commands with the final assessment.
 
 ### Triage Lifecycle Overview
 

@@ -67,6 +67,13 @@ func (sc *SlashCommand) VexStatus() vex.Status {
 	}
 }
 
+// KeepsTriageOpen returns true when the command does not conclude the triage.
+// An under_investigation statement is published like the others, but the
+// triage goes back to wait for the final assessment.
+func (sc *SlashCommand) KeepsTriageOpen() bool {
+	return sc.VexStatus() == vex.StatusUnderInvestigation
+}
+
 type StatementNotice struct {
 	Published   time.Time `json:"published"`
 	Status      string    `json:"status"`
