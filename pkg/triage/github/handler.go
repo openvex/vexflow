@@ -43,8 +43,10 @@ func New(funcs ...fnOption) (*TriageHandler, error) {
 
 	client := gogithub.NewClient(httpClient)
 	th := &TriageHandler{
-		options: Options{},
-		client:  client,
+		options: Options{
+			RepoLabelPrefix: DefaultRepoLabelPrefix,
+		},
+		client: client,
 	}
 
 	for _, fn := range funcs {
@@ -115,6 +117,11 @@ func (th *TriageHandler) ListBranchTriages(branch *api.Branch) ([]*api.Triage, e
 
 		// Assign the issue number to the triage object
 		embedded.BackendID = fmt.Sprintf("%d", i.GetNumber())
+
+		embedded.Labels = make([]string, 0, len(i.Labels))
+		for _, l := range i.Labels {
+			embedded.Labels = append(embedded.Labels, l.GetName())
+		}
 
 		if embedded.Status != api.StatusClosed {
 			if err := th.ReadTriageStatus(&embedded.Triage); err != nil {
@@ -197,10 +204,11 @@ func (th *TriageHandler) CreateTriage(branch *api.Branch, vuln *api.Vulnerabilit
 
 	// Call the GitHub API to create the issue
 	title := generateIssueTitle(branch, vuln)
+	labels := th.triageLabels(branch)
 	issue, _, err := th.client.Issues.Create(context.Background(), th.options.Org, th.options.Repo, &gogithub.IssueRequest{
-		Title: &title,
-		Body:  &body,
-		// Labels: &[]string{},
+		Title:  &title,
+		Body:   &body,
+		Labels: &labels,
 		//Assignee:    new(string),
 		//State:       new(string),
 		//StateReason: new(string),
@@ -216,7 +224,58 @@ func (th *TriageHandler) CreateTriage(branch *api.Branch, vuln *api.Vulnerabilit
 		Vulnerability: vuln,
 		Branch:        branch,
 		Status:        api.StatusWaitingForAsessment,
+		Labels:        labels,
 	}, nil
+}
+
+// triageLabels returns the labels the triage issues of a branch must have.
+func (th *TriageHandler) triageLabels(branch *api.Branch) []string {
+	if th.options.RepoLabelPrefix == "" || branch == nil || branch.Repository == "" {
+		return []string{}
+	}
+
+	// The label only has the name of the repository, without host and org
+	name := branch.Repository
+	if i := strings.LastIndex(name, "/"); i >= 0 {
+		name = name[i+1:]
+	}
+	label := th.options.RepoLabelPrefix + name
+	if len(label) > maxLabelLength {
+		logrus.Warnf("Not labeling triage issues with %q: label is longer than %d characters", label, maxLabelLength)
+		return []string{}
+	}
+	return []string{label}
+}
+
+// LabelTriage adds to the triage issue the labels it should have and are
+// missing. Labels that don't exist in the triage repository are created by
+// GitHub when they are first used. Returns true if labels were added.
+func (th *TriageHandler) LabelTriage(t *api.Triage) (bool, error) {
+	missing := []string{}
+	for _, label := range th.triageLabels(t.Branch) {
+		// GitHub label names are case insensitive
+		if !slices.ContainsFunc(t.Labels, func(l string) bool {
+			return strings.EqualFold(l, label)
+		}) {
+			missing = append(missing, label)
+		}
+	}
+	if len(missing) == 0 {
+		return false, nil
+	}
+
+	nr, err := getIssueNumber(t)
+	if err != nil {
+		return false, err
+	}
+
+	if _, _, err := th.client.Issues.AddLabelsToIssue(
+		context.Background(), th.options.Org, th.options.Repo, nr, missing,
+	); err != nil {
+		return false, fmt.Errorf("adding labels to issue #%d: %w", nr, err)
+	}
+	t.Labels = append(t.Labels, missing...)
+	return true, nil
 }
 
 // RefreshTriage regenerates the title and body of the triage issue from the

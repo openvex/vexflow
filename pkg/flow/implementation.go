@@ -60,6 +60,10 @@ type managerImplementation interface {
 	// at any point.
 	OpenNewTriages(api.TriageBackend, *api.Branch, []*api.Vulnerability, []*api.Triage) ([]*api.Triage, error)
 
+	// LabelTriages ensures all triages have the labels the backend sets on
+	// them. Returns the number of triages that were missing labels.
+	LabelTriages(api.TriageBackend, []*api.Triage) (int, error)
+
 	// RefreshTriages rewrites the description of the open triages whose
 	// vulnerability is still in the scan results, to pick up new vulnerability
 	// data and changes to the embedded metadata. Returns the number of triages
@@ -272,6 +276,22 @@ func (di *defaultImplementation) OpenNewTriages(backend api.TriageBackend, branc
 		}
 	}
 	return newTriages, nil
+}
+
+// LabelTriages ensures all triages, open or closed, have the labels the
+// backend sets on them. Returns the number of triages that were missing labels.
+func (di *defaultImplementation) LabelTriages(backend api.TriageBackend, triages []*api.Triage) (int, error) {
+	labeled := 0
+	for _, t := range triages {
+		changed, err := backend.LabelTriage(t)
+		if err != nil {
+			return labeled, fmt.Errorf("labeling triage of %s: %w", t.Vulnerability.ID, err)
+		}
+		if changed {
+			labeled++
+		}
+	}
+	return labeled, nil
 }
 
 // RefreshTriages rewrites the description of the open triages whose

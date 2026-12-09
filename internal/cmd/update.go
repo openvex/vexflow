@@ -81,7 +81,7 @@ func addUpdate(parentCmd *cobra.Command) {
 		SilenceUsage:      false,
 		SilenceErrors:     true,
 		PersistentPreRunE: initLogging,
-		PreRunE: func(_ *cobra.Command, args []string) error {
+		PreRunE: func(cmd *cobra.Command, args []string) error {
 			if opts.ConfigPath != "" && helpers.Exists(opts.ConfigPath) {
 				data, err := config.Load(opts.ConfigPath)
 				if err != nil {
@@ -92,6 +92,11 @@ func addUpdate(parentCmd *cobra.Command) {
 				// one repo, but this will eventually need more.
 				if len(data.Repositories) > 0 {
 					opts.RepoSlug = data.Repositories[0]
+				}
+
+				// The flag, when set, wins over the configuration file
+				if data.RepoLabelPrefix != nil && !cmd.Flags().Changed(repoLabelPrefixFlag) {
+					opts.RepoLabelPrefix = *data.RepoLabelPrefix
 				}
 			}
 
@@ -118,6 +123,7 @@ func addUpdate(parentCmd *cobra.Command) {
 			backend, err := github.New(
 				github.WithTriageOrg(backendOrg),
 				github.WithTriageRepo(backendRepo),
+				github.WithRepoLabelPrefix(opts.RepoLabelPrefix),
 			)
 			if err != nil {
 				return fmt.Errorf("creating github backend: %w", err)

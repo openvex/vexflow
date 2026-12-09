@@ -29,6 +29,50 @@ func (rb *refreshBackend) RefreshTriage(t *api.Triage, vuln *api.Vulnerability) 
 	return rb.changed[t.BackendID], nil
 }
 
+// labelBackend is a triage backend that labels the triages that have none.
+type labelBackend struct {
+	api.TriageBackend
+	err error
+}
+
+func (lb *labelBackend) LabelTriage(t *api.Triage) (bool, error) {
+	if lb.err != nil {
+		return false, lb.err
+	}
+	if len(t.Labels) > 0 {
+		return false, nil
+	}
+	t.Labels = []string{"repo:project"}
+	return true, nil
+}
+
+func TestLabelTriages(t *testing.T) {
+	t.Parallel()
+	newTriage := func(status api.TriageStatus, labels ...string) *api.Triage {
+		return &api.Triage{
+			Vulnerability: &api.Vulnerability{ID: "CVE-2025-0001"},
+			Status:        status,
+			Labels:        labels,
+		}
+	}
+	triages := []*api.Triage{
+		newTriage(api.StatusWaitingForAsessment),
+		newTriage(api.StatusWaitingForAsessment, "repo:project"),
+		newTriage(api.StatusClosed),
+	}
+
+	// Closed triages get their labels too
+	labeled, err := (&defaultImplementation{}).LabelTriages(&labelBackend{}, triages)
+	require.NoError(t, err)
+	require.Equal(t, 2, labeled)
+	for _, tr := range triages {
+		require.Equal(t, []string{"repo:project"}, tr.Labels)
+	}
+
+	_, err = (&defaultImplementation{}).LabelTriages(&labelBackend{err: errors.New("backend down")}, triages)
+	require.Error(t, err)
+}
+
 func TestRefreshTriages(t *testing.T) {
 	t.Parallel()
 

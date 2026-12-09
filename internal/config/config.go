@@ -30,4 +30,9 @@ func Load(path string) (*Data, error) {
 
 type Data struct {
 	Repositories []string `yaml:"repositories"`
+
+	// RepoLabelPrefix is the prefix of the label that marks the repository a
+	// triage issue is for (default "repo:"). Set to an empty string to not
+	// label the issues.
+	RepoLabelPrefix *string `yaml:"repo_label_prefix"`
 }

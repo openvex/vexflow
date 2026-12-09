@@ -23,7 +23,7 @@ const testVulnID = "CVE-2025-0001"
 func TestRefreshTriage(t *testing.T) {
 	t.Parallel()
 
-	branch := &api.Branch{Repository: "github.com/example/project", Name: "main"}
+	branch := &api.Branch{Repository: testRepository, Name: testBranchName}
 	newVuln := func() *api.Vulnerability {
 		return &api.Vulnerability{
 			ID:        testVulnID,
