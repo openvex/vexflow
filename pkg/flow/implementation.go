@@ -10,14 +10,14 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/carabiner-dev/attestation"
-	"github.com/carabiner-dev/collector/predicate/generic"
-	"github.com/carabiner-dev/collector/statement/intoto"
 	"github.com/go-git/go-git/v5"
 	"github.com/go-git/go-git/v5/plumbing"
 	"github.com/google/uuid"
 	gointoto "github.com/in-toto/attestation/go/v1"
 	"github.com/openvex/go-vex/pkg/vex"
+	"github.com/policylabs/attestation"
+	"github.com/policylabs/collector/predicate/generic"
+	"github.com/policylabs/collector/statement/intoto"
 	"github.com/sirupsen/logrus"
 
 	vexindex "github.com/openvex/vexflow/internal/index"

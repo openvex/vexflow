@@ -4,8 +4,8 @@
 package v1
 
 import (
-	"github.com/carabiner-dev/attestation"
 	"github.com/openvex/go-vex/pkg/vex"
+	"github.com/policylabs/attestation"
 )
 
 type VexPublisher interface {

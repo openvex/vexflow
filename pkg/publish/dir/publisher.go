@@ -10,8 +10,8 @@ import (
 	"slices"
 	"time"
 
-	"github.com/carabiner-dev/attestation"
 	"github.com/openvex/go-vex/pkg/vex"
+	"github.com/policylabs/attestation"
 	"github.com/sirupsen/logrus"
 
 	api "github.com/openvex/vexflow/pkg/api/v1"
