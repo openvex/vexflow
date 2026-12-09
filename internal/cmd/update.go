@@ -196,6 +196,7 @@ func addUpdate(parentCmd *cobra.Command) {
 				publisher, err = ghpublish.New(
 					ghpublish.WithOrg(backendOrg),
 					ghpublish.WithRepo(backendRepo),
+					ghpublish.WithSigners(opts.Signers...),
 				)
 				if err != nil {
 					return err
