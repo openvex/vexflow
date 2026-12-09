@@ -4,20 +4,36 @@
 package osv
 
 import (
+	"encoding/json"
 	"testing"
 
+	cosv "github.com/carabiner-dev/osv/go/osv"
 	"github.com/google/osv-scanner/v2/pkg/models"
-	"github.com/ossf/osv-schema/bindings/go/osvschema"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/protobuf/encoding/protojson"
 )
 
+// scanResults converts results written with our OSV definitions to the model
+// the scanner returns, going through their common JSON representation. This
+// keeps the tests off the schema bindings the scanner uses internally.
+func scanResults(t *testing.T, results *cosv.Results) *models.VulnerabilityResults {
+	t.Helper()
+	data, err := protojson.Marshal(results)
+	require.NoError(t, err)
+
+	ret := &models.VulnerabilityResults{}
+	require.NoError(t, json.Unmarshal(data, ret))
+	return ret
+}
+
 func TestIngestScanResults(t *testing.T) {
-	results := &models.VulnerabilityResults{
-		Results: []models.PackageSource{{
-			Packages: []models.PackageVulns{
+	t.Parallel()
+	results := scanResults(t, &cosv.Results{
+		Results: []*cosv.Result{{
+			Packages: []*cosv.Result_Package{
 				{
-					Package: models.PackageInfo{Name: "golang.org/x/net", Version: "0.32.0", Ecosystem: "Go"},
-					Vulnerabilities: []*osvschema.Vulnerability{
+					Package: &cosv.Result_Package_Info{Name: "golang.org/x/net", Version: "0.32.0", Ecosystem: "Go"},
+					Vulnerabilities: []*cosv.Record{
 						{Id: "GO-2024-3333", Aliases: []string{"CVE-2024-45338", "GHSA-w32m-9786-jp63"}},
 						// No CVE alias: the vulnerability keeps its own ID.
 						{Id: "GO-2025-0001", Aliases: []string{"GHSA-aaaa-bbbb-cccc"}},
@@ -27,14 +43,18 @@ func TestIngestScanResults(t *testing.T) {
 					// The second package's only vulnerability has no CVE alias.
 					// Looking its ID up by the package index read past the end
 					// of the list and panicked.
-					Package: models.PackageInfo{Name: "golang.org/x/crypto", Version: "0.31.0", Ecosystem: "Go"},
-					Vulnerabilities: []*osvschema.Vulnerability{
+					Package: &cosv.Result_Package_Info{Name: "golang.org/x/crypto", Version: "0.31.0", Ecosystem: "Go"},
+					Vulnerabilities: []*cosv.Record{
 						{Id: "GHSA-dddd-eeee-ffff"},
 					},
 				},
 			},
 		}},
-	}
+	})
+
+	// Make sure the fixture made it through the conversion
+	require.Len(t, results.Results, 1)
+	require.Len(t, results.Results[0].Packages, 2)
 
 	vulns, err := New().ingestScanResults(results)
 	require.NoError(t, err)
