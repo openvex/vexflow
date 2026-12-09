@@ -17,6 +17,8 @@ import (
 	"github.com/policylabs/collector/filters"
 	cdgh "github.com/policylabs/collector/repository/github"
 	"github.com/policylabs/signer"
+	sapi "github.com/policylabs/signer/api/v1"
+	"github.com/sirupsen/logrus"
 	"google.golang.org/protobuf/proto"
 
 	api "github.com/openvex/vexflow/pkg/api/v1"
@@ -57,6 +59,10 @@ type Publisher struct {
 type Options struct {
 	Repo string
 	Org  string
+
+	// Signers are the identities trusted to sign the statements read from
+	// the attestations store. When empty, DefaultSigner is the only one.
+	Signers []*sapi.Identity
 }
 
 func (p *Publisher) PublishDocument(doc *vex.VEX) (*api.StatementNotice, error) {
@@ -131,5 +137,15 @@ func (p *Publisher) ReadBranchVEX(branch *api.Branch) ([]attestation.Envelope, e
 		},
 	})
 
-	return query.Run(attestations, attestation.WithMode(attestation.QueryModeOr)), nil
+	vexes := query.Run(attestations, attestation.WithMode(attestation.QueryModeOr))
+
+	// Only the statements signed by an identity we trust count
+	trusted := trustedEnvelopes(vexes, p.signers())
+	if len(trusted) != len(vexes) {
+		logrus.Warnf(
+			"Ignored %d of %d VEX attestations of the branch: not signed by a trusted identity",
+			len(vexes)-len(trusted), len(vexes),
+		)
+	}
+	return trusted, nil
 }

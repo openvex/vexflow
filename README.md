@@ -92,6 +92,16 @@ that is `github-actions[bot]`, the account of the token GitHub Actions
 gives to a workflow. When vexflow runs with another token, name its
 account with the `--triage-author` flag.
 
+The VEX statements vexflow reads back from the triage repository, to
+assemble a document or to check what is already assessed, are verified
+first: only those with a valid signature from a trusted identity count.
+By default that is the
+[triage reusable workflow](https://github.com/openvex/actions) called
+from a workflow of the triage repository. When the statements are
+signed some other way, name the identities to trust with the `--signer`
+flag (it can be repeated), for example
+`--signer 'sigstore::https://accounts.google.com::someone@example.com'`.
+
 To specify the authorized maintainers, vexflow will look for a 
 Kubernetes/Prow-style OWNERS YAML file. Anyone listed  under the 
 `approvers` section will be able to assess vulnerabilities 
