@@ -16,7 +16,9 @@ import (
 	"github.com/go-git/go-git/v5/plumbing"
 	"github.com/go-git/go-git/v5/plumbing/object"
 	gointoto "github.com/in-toto/attestation/go/v1"
+	vexattestation "github.com/openvex/go-vex/pkg/attestation"
 	"github.com/openvex/go-vex/pkg/vex"
+	"github.com/policylabs/collector/statement/intoto"
 	"github.com/stretchr/testify/require"
 
 	api "github.com/openvex/vexflow/pkg/api/v1"
@@ -307,5 +309,67 @@ func TestAttestBranchDocument(t *testing.T) {
 	})
 	require.Error(t, err)
 	_, err = (&Manager{}).AttestBranchDocument(nil, newBranch(commit), nil)
+	require.Error(t, err)
+}
+
+func TestTriagesToAttestation(t *testing.T) {
+	t.Parallel()
+	branch := &api.Branch{Repository: testRepository, Name: testBranch}
+	newTriage := func(id, command string, status api.TriageStatus) *api.Triage {
+		return &api.Triage{
+			Branch: branch,
+			Status: status,
+			Vulnerability: &api.Vulnerability{
+				ID:        id,
+				Component: &api.Package{Purl: testSubcomponent},
+			},
+			SlashCommands: []*api.SlashCommand{{
+				Command: command,
+				Date:    time.Date(2026, 1, 15, 10, 0, 0, 0, time.UTC),
+				Blurb:   "Update the library",
+			}},
+		}
+	}
+	impl := &defaultImplementation{}
+
+	att, err := impl.TriagesToAttestation([]*api.Triage{
+		newTriage(testVulnerability, api.CommandAffected, api.StatusWaitingForStatement),
+		newTriage("CVE-2025-0102", api.CommandFixed, api.StatusWaitingForStatement),
+	})
+	require.NoError(t, err)
+
+	// The attestation is the one go-vex builds, with the official type
+	require.IsType(t, &vexattestation.Attestation{}, att)
+	require.Equal(t, vexattestation.PredicateType, att.GetPredicateType())
+
+	// Two triages of a branch make one subject: the branch
+	subjects := att.GetSubjects()
+	require.Len(t, subjects, 1)
+	require.Equal(t, branch.Identifier(), subjects[0].GetName())
+	require.Equal(t, branch.ToResourceDescriptor().GetDigest(), subjects[0].GetDigest())
+
+	// The data of the predicate is the document, as the publishers read it
+	doc, err := vex.Parse(att.GetPredicate().GetData())
+	require.NoError(t, err)
+	require.Len(t, doc.Statements, 2)
+	require.Equal(t, vex.StatusAffected, doc.Statements[0].Status)
+	require.Equal(t, "Update the library", doc.Statements[0].ActionStatement)
+
+	// What gets signed is an in-toto statement the collector reads back as
+	// a VEX document
+	data, err := json.Marshal(att)
+	require.NoError(t, err)
+	parsed, err := (&intoto.Parser{}).Parse(data)
+	require.NoError(t, err)
+	require.Equal(t, vexattestation.PredicateType, parsed.GetPredicateType())
+	require.Len(t, parsed.GetSubjects(), 1)
+	readBack, ok := parsed.GetPredicate().GetParsed().(*vex.VEX)
+	require.True(t, ok)
+	require.Len(t, readBack.Statements, 2)
+
+	// A triage that is not ready to attest fails
+	_, err = impl.TriagesToAttestation([]*api.Triage{
+		newTriage(testVulnerability, api.CommandAffected, api.StatusWaitingForAsessment),
+	})
 	require.Error(t, err)
 }

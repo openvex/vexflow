@@ -514,9 +514,17 @@ func (mgr *Manager) AttestBranchDocument(
 	}
 	subjects = append(subjects, opts.Subjects...)
 
-	// go-vex builds the attestation. The subjects are handed to it and not
-	// imported from the products of the statements, which would miss those
-	// no statement names. Adding them checks they all have a digest.
+	return attestDocument(doc, subjects)
+}
+
+// attestDocument wraps a VEX document in an in-toto attestation with the
+// subjects passed. go-vex builds the attestation. The subjects are handed to
+// it and not imported from the products of the statements, which would miss
+// those no statement names. Adding them checks they all have a digest.
+func attestDocument(doc *vex.VEX, subjects []*gointoto.ResourceDescriptor) (*vexattestation.Attestation, error) {
+	if doc == nil {
+		return nil, errors.New("no document to attest")
+	}
 	att, err := vexattestation.NewWithError(
 		vexattestation.WithPredicate(doc),
 		vexattestation.WithImportProducts(false),

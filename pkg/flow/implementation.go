@@ -4,7 +4,6 @@
 package flow
 
 import (
-	"bytes"
 	"fmt"
 	"os"
 	"slices"
@@ -16,8 +15,6 @@ import (
 	gointoto "github.com/in-toto/attestation/go/v1"
 	"github.com/openvex/go-vex/pkg/vex"
 	"github.com/policylabs/attestation"
-	"github.com/policylabs/collector/predicate/generic"
-	"github.com/policylabs/collector/statement/intoto"
 	"github.com/sirupsen/logrus"
 
 	vexindex "github.com/openvex/vexflow/internal/index"
@@ -75,7 +72,7 @@ type managerImplementation interface {
 	TriagesToVexDocument([]*api.Triage) (*vex.VEX, error)
 
 	// TriagesToAttestation converts closed triages to an attestation
-	TriagesToAttestation(triages []*api.Triage) (*intoto.Statement, error)
+	TriagesToAttestation(triages []*api.Triage) (attestation.Statement, error)
 
 	// CloseRedundantTriages closes all triages for which a vulnerability is no
 	// longer present, usually because the affected components were updated in the branch.
@@ -385,21 +382,13 @@ func (di *defaultImplementation) RefreshTriages(backend api.TriageBackend, vulns
 	return updated, nil
 }
 
-// TriagesToAttestation turns a list of triages into openvex documents and
-// captures them in an attestation.
-func (di *defaultImplementation) TriagesToAttestation(triages []*api.Triage) (*intoto.Statement, error) {
+// TriagesToAttestation turns a list of triages into an openvex document and
+// captures it in an attestation of the branches of the triages. The
+// attestation is built by go-vex.
+func (di *defaultImplementation) TriagesToAttestation(triages []*api.Triage) (attestation.Statement, error) {
 	doc, err := di.TriagesToVexDocument(triages)
 	if err != nil {
 		return nil, err
-	}
-
-	var b bytes.Buffer
-	if err := doc.ToJSON(&b); err != nil {
-		return nil, fmt.Errorf("rendering vex docs: %w", err)
-	}
-	predicate := &generic.Predicate{
-		Type: attestation.PredicateType(vex.TypeURI),
-		Data: b.Bytes(),
 	}
 
 	// Build the attestation subjects
@@ -415,10 +404,7 @@ func (di *defaultImplementation) TriagesToAttestation(triages []*api.Triage) (*i
 		subjects = append(subjects, t.Branch.ToResourceDescriptor())
 		done[t.Branch.Identifier()] = struct{}{}
 	}
-	return intoto.NewStatement(
-		intoto.WithPredicate(predicate),
-		intoto.WithSubject(subjects...),
-	), nil
+	return attestDocument(doc, subjects)
 }
 
 func (di *defaultImplementation) TriagesToVexDocument(triages []*api.Triage) (*vex.VEX, error) {
