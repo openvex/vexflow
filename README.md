@@ -10,10 +10,10 @@ and manages a triaging process where maintainers assess the vulnerability's
 impact on the project and communicate it through signed OpenVEX attestations.
 
 Vexflow generates VEX data in the [OpenVEX](https://github.com/openvex) format
-and published the generated documents attested in [In-Toto](https://in-toto.io/)
+and publishes the generated documents attested in [In-Toto](https://in-toto.io/)
 attestations signed with [Sigstore](https://www.sigstore.dev/).
 
-Note that while vexflow is almost feature complete, is still expermiental. But
+Note that while vexflow is almost feature complete, it is still experimental. But
 please try it and report back any issues you find.
 
 ## Triage Process Lifecycle
@@ -31,6 +31,8 @@ of the recognized slash commands:
 
 /affected
 
+/under_investigation
+
 /not_affected:component_not_present
 /not_affected:vulnerable_code_not_present
 /not_affected:vulnerable_code_not_in_execute_path
@@ -39,9 +41,9 @@ of the recognized slash commands:
 ```
 
 After registering an assessment, `vexflow` translates the comment into an
-OpenVEX document that is signed and publised to the specified location.
+OpenVEX document that is signed and published to the specified location.
 
-### Triasge Lifecycle Overview
+### Triage Lifecycle Overview
 
 ```mermaid
 flowchart TD
@@ -99,9 +101,9 @@ simply implement the `api.Scanner` interface and swap the default osv scanner or
 add it, we have de-duplication logic so vulnerabilities from multiple scanners
 can be returned.
 
-Vex document publishing can be swapped out for another backed by implementing the
+Vex document publishing can be swapped out for another backend by implementing the
 `api.VexPublisher` interface. The default publisher signs attested VEX documents
-and hosts them in the GitHub attestation store, but other backend could be
+and hosts them in the GitHub attestation store, but other backends could be
 added as long as they satisfy the interface.
 
 ### License

@@ -58,7 +58,7 @@ func addTriage(parentCmd *cobra.Command) {
 	triageCommand := &cobra.Command{
 		Short:             "starts a new triage process for a branch repo",
 		Use:               "triage",
-		Example:           fmt.Sprintf(`%s triage --repo org/repo --branch=main --vuln=CVE-1234-56789`, appname),
+		Example:           fmt.Sprintf(`%s triage --repo org/repo --branch=main --vulnerability=CVE-1234-56789 --component=pkg:golang/example.com/lib@v1.0.0`, appname),
 		SilenceUsage:      false,
 		SilenceErrors:     true,
 		PersistentPreRunE: initLogging,
