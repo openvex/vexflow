@@ -12,11 +12,14 @@ import (
 	"github.com/openvex/vexflow/pkg/triage/github"
 )
 
+const repoLabelPrefixFlag = "repo-label-prefix"
+
 type repoOptions struct {
-	BranchName string
-	RepoSlug   string
-	TriageRepo string
-	UseSSH     bool
+	BranchName      string
+	RepoSlug        string
+	TriageRepo      string
+	RepoLabelPrefix string
+	UseSSH          bool
 }
 
 func (to *repoOptions) GetBackendRepo() (backendOrg, backendRepo string, err error) {
@@ -63,6 +66,10 @@ func (to *repoOptions) AddFlags(cmd *cobra.Command) {
 
 	cmd.PersistentFlags().StringVar(
 		&to.TriageRepo, "triage-repo", DefaultBackendRepo, "backend repository to store triage data (slug org/repo)",
+	)
+	cmd.PersistentFlags().StringVar(
+		&to.RepoLabelPrefix, repoLabelPrefixFlag, github.DefaultRepoLabelPrefix,
+		"prefix of the label marking the repository of a triage issue (empty to not label)",
 	)
 	cmd.PersistentFlags().BoolVar(
 		&to.UseSSH, "ssh", false, "use SSH when cloning",

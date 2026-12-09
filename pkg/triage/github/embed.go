@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 
 	api "github.com/openvex/vexflow/pkg/api/v1"
 )
@@ -19,6 +20,22 @@ const (
 type EmbeddedMessage struct {
 	BranchID string `json:"branch_id"`
 	api.Triage
+}
+
+// repoSlug returns the short name of the branch repository (org/repo), the
+// form GitHub uses to refer to it.
+func repoSlug(branch *api.Branch) string {
+	return strings.TrimPrefix(branch.Repository, "github.com/")
+}
+
+// generateIssueTitle returns the title of a triage issue. When the triage
+// repository tracks more than one repository (manyRepos), the title names the
+// repository and branch to tell the triages apart.
+func generateIssueTitle(branch *api.Branch, vuln *api.Vulnerability, manyRepos bool) string {
+	if !manyRepos {
+		return fmt.Sprintf("%s: VEX Exploitability Triage", vuln.ID)
+	}
+	return fmt.Sprintf("%s in %s@%s: VEX Exploitability Triage", vuln.ID, repoSlug(branch), branch.Name)
 }
 
 func (th *TriageHandler) generateIssueBody(branch *api.Branch, vuln *api.Vulnerability) (string, error) {
@@ -50,11 +67,12 @@ func (th *TriageHandler) generateIssueBody(branch *api.Branch, vuln *api.Vulnera
 	}
 
 	return fmt.Sprintf(`
-# Exploitability triage for %s
+# Exploitability triage for %s in %s
 
-This issue tracks the exploitability triage process for `+"`"+`%s`+"`"+`.
-Based on the outcome of this issue, VEX (vulnerability exploitability exchange)
-data will be published to describe the impact on the project.
+This issue tracks the exploitability triage process for `+"`"+`%s`+"`"+` in the
+`+"`"+`%s`+"`"+` branch of [%s](https://%s). Based on the outcome of this issue,
+VEX (vulnerability exploitability exchange) data will be published to describe
+the impact on the project.
 
 ## Triage Instructions:
 
@@ -64,10 +82,10 @@ client how to move forward.
 First, determine if the vulnerability affects the project branch:
 
 <table>
-<tr><td><b>Vulnerability:</b><td>%s</td></tr>
+<tr><td><b>Vulnerability:</b></td><td>%s</td></tr>
 %s
 <tr><td><b>Repository:</b></td><td>%s</td></tr>
-<tr><td><b>Branch:</b></td><td>%s</td>
+<tr><td><b>Branch:</b></td><td>%s</td></tr>
 <tr><td><b>Component:</b></td><td>%s</td></tr>
 </table>
 
@@ -134,7 +152,8 @@ branch+component.
 %s
 
 `,
-		vuln.ID, vuln.ID,
+		vuln.ID, repoSlug(branch),
+		vuln.ID, branch.Name, repoSlug(branch), branch.Repository,
 		// Table
 		vuln.ID, summaryRow, branch.Repository, branch.Name, vuln.Component.Purl,
 		embed,

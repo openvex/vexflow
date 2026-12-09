@@ -114,11 +114,22 @@ func (mgr *Manager) UpdateBranchFlowWithScan(branch *api.Branch) error {
 		return fmt.Errorf("listing open triage processes: %w", err)
 	}
 
+	if err := mgr.labelTriages(triages); err != nil {
+		return err
+	}
+
 	// Update the open triage cases
 	newTriages, err := mgr.impl.OpenNewTriages(mgr.triageBackend, branch, vulns, triages)
 	if err != nil {
 		return fmt.Errorf("opening new triage processes: %w", err)
 	}
+
+	// Rewrite the open triages when the data we show in them changed
+	refreshed, err := mgr.impl.RefreshTriages(mgr.triageBackend, vulns, triages)
+	if err != nil {
+		return fmt.Errorf("refreshing open triage processes: %w", err)
+	}
+	logrus.Infof("Updated the description of %d open triage processes", refreshed)
 
 	// TODO(puerco): Here any vulns that disappeared that have a triage
 	// need to be closed.
@@ -172,6 +183,10 @@ func (mgr *Manager) UpdateBranchFlow(branch *api.Branch) error {
 		return err
 	}
 
+	if err := mgr.labelTriages(triages); err != nil {
+		return err
+	}
+
 	// Classify the triages depending on their status
 	waitClose, waitStatement, waitAssessment := mgr.impl.ClassifyTriages(triages)
 	logrus.Infof(
@@ -187,6 +202,16 @@ func (mgr *Manager) UpdateBranchFlow(branch *api.Branch) error {
 		return fmt.Errorf("closing completed triages: %w", err)
 	}
 
+	return nil
+}
+
+// labelTriages adds any missing labels to the triages
+func (mgr *Manager) labelTriages(triages []*api.Triage) error {
+	labeled, err := mgr.impl.LabelTriages(mgr.triageBackend, triages)
+	if err != nil {
+		return fmt.Errorf("labeling triage processes: %w", err)
+	}
+	logrus.Infof("Added missing labels to %d triage processes", labeled)
 	return nil
 }
 
