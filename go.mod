@@ -12,7 +12,7 @@ require (
 	github.com/google/osv-scanner/v2 v2.7.1
 	github.com/google/uuid v1.6.0
 	github.com/in-toto/attestation v1.2.0
-	github.com/openvex/go-vex v0.2.9
+	github.com/openvex/go-vex v0.2.10
 	github.com/package-url/packageurl-go v0.1.7
 	github.com/policylabs/attestation v0.3.1
 	github.com/policylabs/collector v0.5.0

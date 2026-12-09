@@ -82,6 +82,22 @@ func (b *Branch) CommitLocator() string {
 	return fmt.Sprintf("git+https://%s@%s", b.Repository, b.TargetCommit)
 }
 
+// CommitResourceDescriptor returns the target commit of the branch as an
+// in-toto resource descriptor, to use as the subject of an attestation.
+// Returns nil when the branch has no target commit.
+func (b *Branch) CommitResourceDescriptor() *intoto.ResourceDescriptor {
+	if b.Repository == "" || b.TargetCommit == "" {
+		return nil
+	}
+	return &intoto.ResourceDescriptor{
+		Name: fmt.Sprintf("%s@%s", b.Repository, b.TargetCommit),
+		Uri:  b.CommitLocator(),
+		Digest: map[string]string{
+			string(intoto.AlgorithmGitCommit): b.TargetCommit,
+		},
+	}
+}
+
 // CommitVexComponent returns the target commit of the branch as an OpenVEX
 // component, ready to use as the product of a statement. Returns nil when
 // the branch has no target commit: the last commit of a branch is never

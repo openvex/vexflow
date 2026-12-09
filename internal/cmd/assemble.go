@@ -14,6 +14,7 @@ import (
 	"github.com/carabiner-dev/command"
 	"github.com/carabiner-dev/command/subject"
 	intoto "github.com/in-toto/attestation/go/v1"
+	vexattestation "github.com/openvex/go-vex/pkg/attestation"
 	"github.com/spf13/cobra"
 
 	api "github.com/openvex/vexflow/pkg/api/v1"
@@ -29,6 +30,8 @@ type assembleOptions struct {
 	products      subject.Options
 	commit        string
 	includeBranch bool
+	attest        bool
+	sign          bool
 }
 
 // productOptions returns the reusable subject options set up to read the
@@ -64,6 +67,14 @@ func (ao *assembleOptions) AddFlags(cmd *cobra.Command) {
 	ao.repoOptions.AddFlags(cmd)
 	ao.outFileOptions.AddFlags(cmd)
 	ao.products.AddFlags(cmd)
+	cmd.PersistentFlags().BoolVar(
+		&ao.attest, "attest", false,
+		"write the document as the predicate of an in-toto attestation of the commit, products and branch it is about",
+	)
+	cmd.PersistentFlags().BoolVar(
+		&ao.sign, "sign", false,
+		"sign the attestation and write it as a sigstore bundle (implies --attest)",
+	)
 	cmd.PersistentFlags().BoolVar(
 		&ao.includeBranch, "include-branch", false,
 		"keep the branch as a product of the statements when a commit or products are set",
@@ -111,6 +122,13 @@ their product. Artifacts built from the code can be added as products with
 
 Once a commit or a product is set, the statements are no longer about the
 branch. Use --include-branch to keep it as a product next to them.
+
+With --attest the document is written as the predicate of an in-toto
+attestation. Its subjects are the commit and all the products (and the
+branch, when the statements are about it), whether the statements name them
+or not. With --sign the attestation is signed and written as a sigstore
+bundle. The signer is whoever runs vexflow: the workflow, when it runs in
+GitHub Actions.
 
 To compute  the needed data, vexflow will:
 
@@ -194,12 +212,30 @@ generated to STDOUT (or to the path specified by --out).
 				return err
 			}
 
-			doc, err := mgr.AssembleBranchDocument(branch, &flow.AssembleOptions{
+			assembleOpts := &flow.AssembleOptions{
 				Subjects:      products,
 				IncludeBranch: opts.includeBranch,
-			})
+			}
+			doc, err := mgr.AssembleBranchDocument(branch, assembleOpts)
 			if err != nil {
 				return fmt.Errorf("assembling doc: %w", err)
+			}
+
+			// Attest and sign before opening the output file, not to leave
+			// an empty one behind when it fails.
+			var att *vexattestation.Attestation
+			var bundle []byte
+			if opts.attest || opts.sign {
+				att, err = mgr.AttestBranchDocument(doc, branch, assembleOpts)
+				if err != nil {
+					return fmt.Errorf("attesting doc: %w", err)
+				}
+			}
+			if opts.sign {
+				bundle, err = flow.SignAttestation(att)
+				if err != nil {
+					return err
+				}
 			}
 
 			var out io.Writer = os.Stdout
@@ -211,7 +247,15 @@ generated to STDOUT (or to the path specified by --out).
 				defer f.Close() //nolint:errcheck
 				out = f
 			}
-			return doc.ToJSON(out)
+			switch {
+			case bundle != nil:
+				_, err = out.Write(append(bundle, '\n'))
+				return err
+			case att != nil:
+				return att.ToJSON(out)
+			default:
+				return doc.ToJSON(out)
+			}
 		},
 	}
 	opts.AddFlags(assembleCommand)

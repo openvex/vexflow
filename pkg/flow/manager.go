@@ -4,6 +4,7 @@
 package flow
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -14,11 +15,13 @@ import (
 	"github.com/carabiner-dev/osv/go/osv"
 	"github.com/go-git/go-git/v5"
 	gointoto "github.com/in-toto/attestation/go/v1"
+	vexattestation "github.com/openvex/go-vex/pkg/attestation"
 	"github.com/openvex/go-vex/pkg/vex"
 	"github.com/policylabs/attestation"
 	"github.com/policylabs/collector/predicate/generic"
 	aosv "github.com/policylabs/collector/predicate/osv"
 	"github.com/policylabs/collector/statement/intoto"
+	"github.com/policylabs/signer"
 	"github.com/sirupsen/logrus"
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/types/known/timestamppb"
@@ -480,6 +483,72 @@ type AssembleOptions struct {
 	IncludeBranch bool
 }
 
+// includesBranch returns true when the document of the branch talks about
+// the branch itself: when the options ask for it or when there is nothing
+// more concrete, a target commit or subjects.
+func (opts *AssembleOptions) includesBranch(branch *api.Branch) bool {
+	return opts.IncludeBranch || (branch.TargetCommit == "" && len(opts.Subjects) == 0)
+}
+
+// AttestBranchDocument wraps a document assembled for a branch in an in-toto
+// attestation. Its subjects are everything the document is about: the target
+// commit of the branch and all the subjects in the options, whether the
+// statements of the document name them or not, even when it has none. The
+// branch is a subject under the same rule that makes it a product.
+func (mgr *Manager) AttestBranchDocument(
+	doc *vex.VEX, branch *api.Branch, opts *AssembleOptions,
+) (*vexattestation.Attestation, error) {
+	if doc == nil {
+		return nil, errors.New("no document to attest")
+	}
+	if opts == nil {
+		opts = &AssembleOptions{}
+	}
+
+	subjects := []*gointoto.ResourceDescriptor{}
+	if opts.includesBranch(branch) {
+		subjects = append(subjects, branch.ToResourceDescriptor())
+	}
+	if commit := branch.CommitResourceDescriptor(); commit != nil {
+		subjects = append(subjects, commit)
+	}
+	subjects = append(subjects, opts.Subjects...)
+
+	// go-vex builds the attestation. The subjects are handed to it and not
+	// imported from the products of the statements, which would miss those
+	// no statement names. Adding them checks they all have a digest.
+	att, err := vexattestation.NewWithError(
+		vexattestation.WithPredicate(doc),
+		vexattestation.WithImportProducts(false),
+	)
+	if err != nil {
+		return nil, fmt.Errorf("building attestation: %w", err)
+	}
+	if err := att.AddSubjects(subjects); err != nil {
+		return nil, fmt.Errorf("adding attestation subjects: %w", err)
+	}
+	return att, nil
+}
+
+// SignAttestation signs an attestation and returns it wrapped in a sigstore
+// bundle, in JSON. The signer is whoever runs vexflow: in a GitHub Actions
+// workflow, the identity of the workflow.
+func SignAttestation(att *vexattestation.Attestation) ([]byte, error) {
+	data, err := json.Marshal(att)
+	if err != nil {
+		return nil, fmt.Errorf("marshaling attestation: %w", err)
+	}
+	signed, err := signer.NewSigner().SignStatementBundle(data)
+	if err != nil {
+		return nil, fmt.Errorf("signing attestation: %w", err)
+	}
+	bundle, err := protojson.Marshal(signed.Bundle)
+	if err != nil {
+		return nil, fmt.Errorf("marshaling bundle: %w", err)
+	}
+	return bundle, nil
+}
+
 // setStatementProducts sets what the statements, written during the triage
 // for the branch, talk about: the target commit of the branch, when it has
 // one, followed by the subjects (the artifacts built from the code). When
@@ -494,7 +563,7 @@ func setStatementProducts(statements []*vex.Statement, branch *api.Branch, opts 
 	commit := branch.CommitVexComponent()
 
 	components := []*vex.Component{}
-	if opts.IncludeBranch || (commit == nil && len(subjects) == 0) {
+	if opts.includesBranch(branch) {
 		components = append(components, branch.ToVexComponent())
 	}
 	if commit != nil {
