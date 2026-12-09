@@ -23,7 +23,7 @@ func Load(path string) (*Data, error) {
 
 	ret := &Data{}
 	if err := yaml.Unmarshal(data, ret); err != nil {
-		return nil, fmt.Errorf("unmarshaling config file")
+		return nil, fmt.Errorf("unmarshaling config file: %w", err)
 	}
 	return ret, nil
 }
