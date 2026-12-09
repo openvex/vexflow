@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strings"
 	"testing"
 	"time"
 
@@ -149,10 +150,15 @@ func TestReadTriageStatusNotices(t *testing.T) {
 			t.Parallel()
 			comments := make([]*gogithub.IssueComment, 0, len(tc.comments))
 			for i := range tc.comments {
+				// Maintainers write the commands, vexflow the notices
+				author := testApprover
+				if strings.Contains(tc.comments[i], bodySeparatorNotice) {
+					author = DefaultTriageAuthor
+				}
 				comments = append(comments, &gogithub.IssueComment{
 					ID:        gogithub.Int64(int64(i + 1)),
 					Body:      &tc.comments[i],
-					User:      &gogithub.User{Login: gogithub.String(testApprover)},
+					User:      &gogithub.User{Login: gogithub.String(author)},
 					CreatedAt: &gogithub.Timestamp{Time: time.Unix(int64(1700000000+i), 0)},
 				})
 			}

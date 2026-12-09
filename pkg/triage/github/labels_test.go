@@ -204,7 +204,11 @@ func TestTracksManyRepos(t *testing.T) {
 				calls++
 				issues := make([]*gogithub.Issue, 0, len(tc.bodies))
 				for i := range tc.bodies {
-					issues = append(issues, &gogithub.Issue{Number: gogithub.Int(i + 1), Body: &tc.bodies[i]})
+					issues = append(issues, &gogithub.Issue{
+						Number: gogithub.Int(i + 1),
+						Body:   &tc.bodies[i],
+						User:   &gogithub.User{Login: gogithub.String(DefaultTriageAuthor)},
+					})
 				}
 				if err := json.NewEncoder(w).Encode(issues); err != nil {
 					http.Error(w, err.Error(), http.StatusInternalServerError)

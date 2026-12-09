@@ -45,6 +45,7 @@ func New(funcs ...fnOption) (*TriageHandler, error) {
 	th := &TriageHandler{
 		options: Options{
 			RepoLabelPrefix: DefaultRepoLabelPrefix,
+			TriageAuthor:    DefaultTriageAuthor,
 		},
 		client: client,
 	}
@@ -79,6 +80,52 @@ func embeddedRepo(embedded *EmbeddedMessage) string {
 	return embedded.BranchID
 }
 
+// writtenByVexflow returns true when the user is the account vexflow runs as
+// in the triage repository.
+func (th *TriageHandler) writtenByVexflow(user *gogithub.User) bool {
+	author := th.options.TriageAuthor
+	if author == "" {
+		author = DefaultTriageAuthor
+	}
+	return strings.EqualFold(user.GetLogin(), author)
+}
+
+// readTriageIssue returns the triage data of an issue, or nil when the issue
+// is not a triage. Anyone can open issues and pull requests in the triage
+// repository, so the only triages are the issues vexflow wrote itself.
+func (th *TriageHandler) readTriageIssue(issue *gogithub.Issue) (*EmbeddedMessage, error) {
+	if issue.IsPullRequest() {
+		return nil, nil
+	}
+
+	if !th.writtenByVexflow(issue.GetUser()) {
+		if strings.Contains(issue.GetBody(), bodySeparator) {
+			logrus.Warnf(
+				"Ignoring issue #%d: it has triage data but was opened by %q",
+				issue.GetNumber(), issue.GetUser().GetLogin(),
+			)
+		}
+		return nil, nil
+	}
+
+	embedded, err := extractEmbeddedMessage(issue)
+	if err != nil || embedded == nil {
+		return nil, err
+	}
+
+	// The triage is looked up by its branch identifier, but the statements
+	// are written for the branch in the data. They have to be the same.
+	if embedded.Branch == nil || embedded.Branch.Identifier() != embedded.BranchID {
+		logrus.Warnf(
+			"Ignoring issue #%d: its branch does not match its branch identifier (%q)",
+			issue.GetNumber(), embedded.BranchID,
+		)
+		return nil, nil
+	}
+
+	return embedded, nil
+}
+
 // tracksManyRepos returns true when the triage repository holds triages for
 // more repositories than the one of the branch. Only then the issues need to
 // tell which repository they are for in their title and labels.
@@ -93,7 +140,7 @@ func (th *TriageHandler) tracksManyRepos(branch *api.Branch) (bool, error) {
 		repos := map[string]struct{}{}
 		for _, i := range issues {
 			// Issues we cannot parse don't count
-			if embedded, err := extractEmbeddedMessage(i); err == nil && embedded != nil {
+			if embedded, err := th.readTriageIssue(i); err == nil && embedded != nil {
 				repos[embeddedRepo(embedded)] = struct{}{}
 			}
 		}
@@ -146,7 +193,7 @@ func (th *TriageHandler) ListBranchTriages(branch *api.Branch) ([]*api.Triage, e
 	logrus.Debugf("backend returned %d issues", len(issues))
 
 	for _, i := range issues {
-		embedded, err := extractEmbeddedMessage(i)
+		embedded, err := th.readTriageIssue(i)
 		// TODO(puerco): Ignore malformed
 		if err != nil {
 			return nil, fmt.Errorf("parsing issue %d: %w", i.GetNumber(), err)
@@ -494,7 +541,19 @@ func (th *TriageHandler) ReadTriageStatus(t *api.Triage) error {
 			continue
 		}
 
-		// If not, check if its a publish notice from vexflow
+		// If not, check if its a publish notice from vexflow. Anyone can
+		// comment in the issues, so a notice only counts when vexflow wrote
+		// the comment.
+		if !th.writtenByVexflow(c.GetUser()) {
+			if strings.Contains(c.GetBody(), bodySeparatorNotice) {
+				logrus.Warnf(
+					"Ignoring publish notice in comment #%d of issue #%d: written by %q",
+					i, nr, c.GetUser().GetLogin(),
+				)
+			}
+			continue
+		}
+
 		notice, err := parsePublishNotice(c)
 		if err != nil {
 			// Probably don't fail on this one

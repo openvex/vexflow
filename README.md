@@ -76,6 +76,13 @@ every run. The label prefix can be changed with the
 `--repo-label-prefix` flag or the `repo_label_prefix` key of the
 configuration file; setting it to an empty string turns the labels off.
 
+Anyone can open issues and comment in a public triage repository, so
+vexflow only takes as triages the issues it opened itself, and only
+trusts the notices of published statements it wrote itself. By default
+that is `github-actions[bot]`, the account of the token GitHub Actions
+gives to a workflow. When vexflow runs with another token, name its
+account with the `--triage-author` flag.
+
 To specify the authorized maintainers, vexflow will look for a 
 Kubernetes/Prow-style OWNERS YAML file. Anyone listed  under the 
 `approvers` section will be able to assess vulnerabilities 

@@ -81,6 +81,7 @@ func addTriage(parentCmd *cobra.Command) {
 				github.WithTriageOrg(backendOrg),
 				github.WithTriageRepo(backendRepo),
 				github.WithRepoLabelPrefix(opts.RepoLabelPrefix),
+				github.WithTriageAuthor(opts.TriageAuthor),
 			)
 			if err != nil {
 				return fmt.Errorf("creating github backend: %w", err)
