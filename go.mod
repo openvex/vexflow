@@ -3,7 +3,7 @@ module github.com/openvex/vexflow
 go 1.27.3
 
 require (
-	github.com/carabiner-dev/hasher v0.3.0
+	github.com/carabiner-dev/command v0.3.5
 	github.com/carabiner-dev/osv v0.1.2
 	github.com/carabiner-dev/vcslocator v0.5.2
 	github.com/charmbracelet/lipgloss v1.1.1
@@ -85,10 +85,10 @@ require (
 	github.com/bazelbuild/buildtools v0.0.0-20260716142318-04cf7de1434f // indirect
 	github.com/blang/semver/v4 v4.0.0 // indirect
 	github.com/canonical/chisel-manifest v1.2.0 // indirect
-	github.com/carabiner-dev/command v0.3.5 // indirect
 	github.com/carabiner-dev/deadrop v0.0.0-20260228173914-d95e9ea2877d // indirect
 	github.com/carabiner-dev/ghrfs v0.3.8 // indirect
 	github.com/carabiner-dev/github v0.2.4 // indirect
+	github.com/carabiner-dev/hasher v0.3.0 // indirect
 	github.com/carabiner-dev/jsonl v0.2.2 // indirect
 	github.com/carabiner-dev/openeox v1.0.0 // indirect
 	github.com/carabiner-dev/sbomfs v0.2.1 // indirect

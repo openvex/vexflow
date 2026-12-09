@@ -140,20 +140,75 @@ func (di *defaultImplementation) EnsureBranchClones(opts *Options, branches []*a
 			repoUrl = "https://" + repoUrl
 		}
 
-		// Make a shallow clone of the repo to memory
-		if _, err := git.PlainClone(tmpDir, false, &git.CloneOptions{
+		// Make a shallow clone of the repo, unless we are after a commit
+		// that is not the last one: finding it takes the branch history.
+		depth := 1
+		if branch.TargetCommit != "" {
+			depth = 0
+		}
+		repo, err := git.PlainClone(tmpDir, false, &git.CloneOptions{
 			URL:           repoUrl,
 			ReferenceName: plumbing.NewBranchReferenceName(branch.Name),
 			SingleBranch:  true,
-			Depth:         1,
+			Depth:         depth,
 			// RecurseSubmodules: 0,
 			// ShallowSubmodules: false,
-		}); err != nil {
+		})
+		if err != nil {
 			return fmt.Errorf("cloning %q: %w", repoUrl, err)
 		}
 		branch.ClonePath = tmpDir
+
+		if err := checkoutBranchCommit(repo, branch); err != nil {
+			return err
+		}
 	}
 
+	return nil
+}
+
+// checkoutBranchCommit records the last commit of the branch in a clone and,
+// when the branch has a target commit, places the working tree on it. The
+// target has to be a full commit hash and a commit of the branch: the triage
+// of a branch says nothing about commits that are not in it.
+func checkoutBranchCommit(repo *git.Repository, branch *api.Branch) error {
+	head, err := repo.Head()
+	if err != nil {
+		return fmt.Errorf("reading the last commit of %s: %w", branch.Name, err)
+	}
+	branch.LastCommit = head.Hash().String()
+
+	if branch.TargetCommit == "" || branch.TargetCommit == branch.LastCommit {
+		return nil
+	}
+
+	if !plumbing.IsHash(branch.TargetCommit) {
+		return fmt.Errorf("%q is not a full commit hash", branch.TargetCommit)
+	}
+
+	target, err := repo.CommitObject(plumbing.NewHash(branch.TargetCommit))
+	if err != nil {
+		return fmt.Errorf("commit %s not found in branch %s: %w", branch.TargetCommit, branch.Name, err)
+	}
+	last, err := repo.CommitObject(head.Hash())
+	if err != nil {
+		return fmt.Errorf("reading the last commit of %s: %w", branch.Name, err)
+	}
+	inBranch, err := target.IsAncestor(last)
+	if err != nil {
+		return fmt.Errorf("looking for commit %s in branch %s: %w", branch.TargetCommit, branch.Name, err)
+	}
+	if !inBranch {
+		return fmt.Errorf("commit %s is not in branch %s", branch.TargetCommit, branch.Name)
+	}
+
+	worktree, err := repo.Worktree()
+	if err != nil {
+		return fmt.Errorf("opening the working tree: %w", err)
+	}
+	if err := worktree.Checkout(&git.CheckoutOptions{Hash: target.Hash, Force: true}); err != nil {
+		return fmt.Errorf("checking out commit %s: %w", branch.TargetCommit, err)
+	}
 	return nil
 }
 
