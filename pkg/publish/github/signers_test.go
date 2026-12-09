@@ -100,14 +100,14 @@ func TestTrustedEnvelopes(t *testing.T) {
 	require.Equal(t, []string{"tag", "commit"}, names(trustedEnvelopes(newEnvelopes(), p.signers())))
 
 	// Configured signers replace the default
-	p, err = New(WithOrg(testOrg), WithRepo(testRepo), WithSigners("sigstore::"+testGoogle+"::"+testEmail))
+	p, err = New(WithOrg(testOrg), WithRepo(testRepo), WithTriageSigners("sigstore::"+testGoogle+"::"+testEmail))
 	require.NoError(t, err)
 	require.Equal(t, []string{"person"}, names(trustedEnvelopes(newEnvelopes(), p.signers())))
 
 	// Any of them is enough
 	p, err = New(
 		WithOrg(testOrg), WithRepo(testRepo),
-		WithSigners(
+		WithTriageSigners(
 			"sigstore::"+testGoogle+"::"+testEmail,
 			`sigstore(regexp)::https://token\.actions\.githubusercontent\.com::https://github\.com/example/\.vexflow/.*`,
 		),
@@ -118,6 +118,6 @@ func TestTrustedEnvelopes(t *testing.T) {
 	// Nothing to trust, nothing returned
 	require.Empty(t, trustedEnvelopes(newEnvelopes(), nil))
 
-	_, err = New(WithSigners("not an identity"))
+	_, err = New(WithTriageSigners("not an identity"))
 	require.Error(t, err)
 }

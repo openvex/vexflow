@@ -24,7 +24,7 @@ type repoOptions struct {
 	RepoLabelPrefix string
 	SeverityPrefix  string
 	TriageAuthor    string
-	Signers         []string
+	TriageSigners   []string
 	UseSSH          bool
 }
 
@@ -89,7 +89,7 @@ func (to *repoOptions) AddFlags(cmd *cobra.Command) {
 		"account vexflow runs as in the triage repository, issues and notices from others are ignored",
 	)
 	cmd.PersistentFlags().StringArrayVar(
-		&to.Signers, "signer", nil,
+		&to.TriageSigners, "triage-signer", nil,
 		"identity trusted to sign the VEX statements read from the triage repository, repeat for more "+
 			"(default: the openvex/actions triage workflow called from the triage repository)",
 	)

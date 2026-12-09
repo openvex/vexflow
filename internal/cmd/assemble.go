@@ -119,7 +119,7 @@ generated to STDOUT (or to the path specified by --out).
 			publisher, err := ghpublish.New(
 				ghpublish.WithOrg(backendOrg),
 				ghpublish.WithRepo(backendRepo),
-				ghpublish.WithSigners(opts.Signers...),
+				ghpublish.WithTriageSigners(opts.TriageSigners...),
 			)
 			if err != nil {
 				return err

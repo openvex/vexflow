@@ -60,9 +60,10 @@ type Options struct {
 	Repo string
 	Org  string
 
-	// Signers are the identities trusted to sign the statements read from
-	// the attestations store. When empty, DefaultSigner is the only one.
-	Signers []*sapi.Identity
+	// TriageSigners are the identities trusted to have signed the statements
+	// of the triage, read from the attestations store. When empty,
+	// DefaultTriageSigner is the only one.
+	TriageSigners []*sapi.Identity
 }
 
 func (p *Publisher) PublishDocument(doc *vex.VEX) (*api.StatementNotice, error) {
