@@ -634,7 +634,8 @@ func (th *TriageHandler) ReadTriageStatus(t *api.Triage) error {
 	logrus.Debugf("processing %d comments from issue %d", len(comments), nr)
 
 	currentStatus := api.StatusWaitingForAsessment
-	var lastSlashcommand *api.SlashCommand
+	var lastSlashcommand, edited *api.SlashCommand
+	editedIndex := 0
 	for i, c := range comments {
 		// 1. Check if the comment is a slash command:
 		slashCommand, err := parseSlashCommand(c)
@@ -650,29 +651,11 @@ func (th *TriageHandler) ReadTriageStatus(t *api.Triage) error {
 			// have any effect in the triage
 			if !slices.Contains(th.Owners.Approvers, c.GetUser().GetLogin()) {
 				logrus.Debugf("Ignoring comment #%d from %s as they are not in the OWNERS file", i, c.GetUser().GetLogin())
-				// This only works with fine-grained tokens with issues;write
-				// permissions. We try everytime even when it fails
-				if _, _, err := th.client.Reactions.CreateCommentReaction(
-					context.Background(), th.options.Org, th.options.Repo, c.GetID(), "confused",
-				); err != nil {
-					logrus.Debugf("Error creating reaction: %s", err)
-				}
-				// If this is the last comment, reply saying the comment
-				// will be ignored.
-				if i == len(comments)-1 {
-					if _, _, err := th.client.Issues.CreateComment(
-						context.Background(), th.options.Org, th.options.Repo, nr,
-						&gogithub.IssueComment{
-							Body: gogithub.String(
-								fmt.Sprintf(
-									"Unfortunately, @%s is not in the OWNERS file for this branch. Vexflow cannot react to the slash command.",
-									c.GetUser().GetLogin(),
-								),
-							),
-						},
-					); err != nil {
-						return fmt.Errorf("posting publishing notice comment: %w", err)
-					}
+				if err := th.rejectComment(nr, c, i == len(comments)-1, fmt.Sprintf(
+					"Unfortunately, @%s is not in the OWNERS file for this branch. Vexflow cannot react to the slash command.",
+					c.GetUser().GetLogin(),
+				)); err != nil {
+					return err
 				}
 				continue
 			}
@@ -682,6 +665,16 @@ func (th *TriageHandler) ReadTriageStatus(t *api.Triage) error {
 				continue
 			}
 
+			// A comment can be edited by people other than its author and
+			// GitHub keeps showing it as the author's. An edited command is
+			// held back: it only counts if its statement was already
+			// published, which a notice further down tells.
+			if commentEdited(c) {
+				edited, editedIndex = slashCommand, i
+				continue
+			}
+
+			edited = nil
 			currentStatus = api.StatusWaitingForStatement
 			lastSlashcommand = slashCommand
 			t.SlashCommands = append(t.SlashCommands, slashCommand)
@@ -707,6 +700,14 @@ func (th *TriageHandler) ReadTriageStatus(t *api.Triage) error {
 			continue
 		}
 		if notice != nil {
+			// The statement of an edited command was published before we
+			// got here, there is nothing left to protect
+			// (unless the notice is for an earlier command still waiting)
+			if edited != nil && (lastSlashcommand == nil || lastSlashcommand.Notice != nil) {
+				lastSlashcommand = edited
+				t.SlashCommands = append(t.SlashCommands, edited)
+				edited = nil
+			}
 			currentStatus = api.StatusWaitingForClose
 			if lastSlashcommand != nil {
 				if lastSlashcommand.Notice == nil {
@@ -721,8 +722,53 @@ func (th *TriageHandler) ReadTriageStatus(t *api.Triage) error {
 		}
 	}
 
+	// An edited command with no statement published is not acted upon
+	if edited != nil {
+		c := comments[editedIndex]
+		logrus.Warnf(
+			"Ignoring slash command %q in comment #%d of issue #%d: the comment was edited",
+			edited.Command, editedIndex, nr,
+		)
+		if err := th.rejectComment(nr, c, editedIndex == len(comments)-1, fmt.Sprintf(
+			"The comment of @%s with the slash command was edited after it was posted. "+
+				"Vexflow does not act on edited comments as it cannot tell who changed them. "+
+				"Please post the assessment again in a new comment.",
+			c.GetUser().GetLogin(),
+		)); err != nil {
+			return err
+		}
+	}
+
 	if t.Status != api.StatusClosed {
 		t.Status = currentStatus
+	}
+	return nil
+}
+
+// commentEdited returns true when the comment was changed after it was posted
+func commentEdited(c *gogithub.IssueComment) bool {
+	return c.CreatedAt != nil && c.UpdatedAt != nil && c.GetUpdatedAt().After(c.GetCreatedAt().Time)
+}
+
+// rejectComment marks a comment with a slash command vexflow will not act on
+// with a reaction. When it is the last comment of the issue, it also replies
+// with the reason, so that the reply is only posted once.
+func (th *TriageHandler) rejectComment(nr int, c *gogithub.IssueComment, last bool, reason string) error {
+	// This only works with fine-grained tokens with issues;write
+	// permissions. We try everytime even when it fails
+	if _, _, err := th.client.Reactions.CreateCommentReaction(
+		context.Background(), th.options.Org, th.options.Repo, c.GetID(), "confused",
+	); err != nil {
+		logrus.Debugf("Error creating reaction: %s", err)
+	}
+	if !last {
+		return nil
+	}
+	if _, _, err := th.client.Issues.CreateComment(
+		context.Background(), th.options.Org, th.options.Repo, nr,
+		&gogithub.IssueComment{Body: gogithub.String(reason)},
+	); err != nil {
+		return fmt.Errorf("replying to comment in issue #%d: %w", nr, err)
 	}
 	return nil
 }
