@@ -123,6 +123,10 @@ func (th *TriageHandler) readTriageIssue(issue *gogithub.Issue) (*EmbeddedMessag
 		return nil, nil
 	}
 
+	if embedded.Vulnerability == nil || embedded.Vulnerability.ID == "" {
+		return nil, fmt.Errorf("triage data has no vulnerability (issue #%d)", issue.GetNumber())
+	}
+
 	return embedded, nil
 }
 
@@ -193,10 +197,11 @@ func (th *TriageHandler) ListBranchTriages(branch *api.Branch) ([]*api.Triage, e
 	logrus.Debugf("backend returned %d issues", len(issues))
 
 	for _, i := range issues {
+		// An issue we cannot read must not stop the triage of all the others
 		embedded, err := th.readTriageIssue(i)
-		// TODO(puerco): Ignore malformed
 		if err != nil {
-			return nil, fmt.Errorf("parsing issue %d: %w", i.GetNumber(), err)
+			logrus.Warnf("Ignoring issue #%d: %v", i.GetNumber(), err)
+			continue
 		}
 
 		if embedded == nil {
@@ -493,7 +498,8 @@ func (th *TriageHandler) ReadTriageStatus(t *api.Triage) error {
 		// 1. Check if the comment is a slash command:
 		slashCommand, err := parseSlashCommand(c)
 		if err != nil {
-			return fmt.Errorf("parsing comment for slash command")
+			logrus.Warnf("Ignoring comment #%d of issue #%d: parsing slash command: %v", i, nr, err)
+			continue
 		}
 
 		if slashCommand != nil {
@@ -501,12 +507,12 @@ func (th *TriageHandler) ReadTriageStatus(t *api.Triage) error {
 			// the OWNERS file, then we skip it. If this is the last comment
 			// in the issue, at some point we should reply saying it will not
 			// have any effect in the triage
-			if !slices.Contains(th.Owners.Approvers, *c.User.Login) {
-				logrus.Debugf("Ignoring comment #%d from %s as they are not in the OWNERS file", i, *c.User.Login)
+			if !slices.Contains(th.Owners.Approvers, c.GetUser().GetLogin()) {
+				logrus.Debugf("Ignoring comment #%d from %s as they are not in the OWNERS file", i, c.GetUser().GetLogin())
 				// This only works with fine-grained tokens with issues;write
 				// permissions. We try everytime even when it fails
 				if _, _, err := th.client.Reactions.CreateCommentReaction(
-					context.Background(), th.options.Org, th.options.Repo, *c.ID, "confused",
+					context.Background(), th.options.Org, th.options.Repo, c.GetID(), "confused",
 				); err != nil {
 					logrus.Debugf("Error creating reaction: %s", err)
 				}
@@ -519,7 +525,7 @@ func (th *TriageHandler) ReadTriageStatus(t *api.Triage) error {
 							Body: gogithub.String(
 								fmt.Sprintf(
 									"Unfortunately, @%s is not in the OWNERS file for this branch. Vexflow cannot react to the slash command.",
-									*c.User.Login,
+									c.GetUser().GetLogin(),
 								),
 							),
 						},
@@ -556,8 +562,8 @@ func (th *TriageHandler) ReadTriageStatus(t *api.Triage) error {
 
 		notice, err := parsePublishNotice(c)
 		if err != nil {
-			// Probably don't fail on this one
-			return fmt.Errorf("parsing notice: %w", err)
+			logrus.Warnf("Ignoring publish notice in comment #%d of issue #%d: %v", i, nr, err)
+			continue
 		}
 		if notice != nil {
 			currentStatus = api.StatusWaitingForClose

@@ -51,6 +51,8 @@ func TestReadTriageIssue(t *testing.T) {
 		"", `{"branch_id":"` + testRepository + `@` + testBranchName + `","vulnerability":{"id":"` + testVulnID + `"}}`, "",
 	}, bodySeparator)
 	malformed := strings.Join([]string{"", testMalformed, ""}, bodySeparator)
+	noVuln := strings.Replace(valid, `"vulnerability":{"id":"`+testVulnID+`"`, `"vulnerability":{"id":""`, 1)
+	require.NotEqual(t, valid, noVuln)
 
 	for _, tc := range []struct {
 		name     string
@@ -71,6 +73,7 @@ func TestReadTriageIssue(t *testing.T) {
 		{"branch-mismatch", "", DefaultTriageAuthor, mismatch, false, false, false},
 		{"no-branch", "", DefaultTriageAuthor, noBranch, false, false, false},
 		{"malformed", "", DefaultTriageAuthor, malformed, false, false, true},
+		{"no-vulnerability", "", DefaultTriageAuthor, noVuln, false, false, true},
 		{"outsider-malformed", "", testOutsider, malformed, false, false, false},
 		{"custom-author", testCustomAuthor, testCustomAuthor, valid, false, true, false},
 		{"custom-author-default-bot", testCustomAuthor, DefaultTriageAuthor, valid, false, false, false},
@@ -103,7 +106,8 @@ func TestReadTriageIssue(t *testing.T) {
 }
 
 // TestListBranchTriagesAuthors checks that issues planted in the triage
-// repository are not listed as triages and don't break the run.
+// repository are not listed as triages and that issues that cannot be read,
+// whoever wrote them, don't break the run.
 func TestListBranchTriagesAuthors(t *testing.T) {
 	t.Parallel()
 	valid := newTestIssueBody(t, testRepository)
@@ -127,6 +131,9 @@ func TestListBranchTriagesAuthors(t *testing.T) {
 		issue(3, testOutsider, other),
 		issue(4, testOutsider, malformed),
 		pull,
+		issue(6, DefaultTriageAuthor, malformed),
+		issue(7, DefaultTriageAuthor, "just an issue"),
+		issue(8, DefaultTriageAuthor, valid),
 	}
 
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -154,8 +161,9 @@ func TestListBranchTriagesAuthors(t *testing.T) {
 	branch := &api.Branch{Repository: testRepository, Name: testBranchName}
 	triages, err := th.ListBranchTriages(branch)
 	require.NoError(t, err)
-	require.Len(t, triages, 1)
+	require.Len(t, triages, 2)
 	require.Equal(t, "1", triages[0].BackendID)
+	require.Equal(t, "8", triages[1].BackendID)
 
 	// The planted issue of another repository does not count either
 	many, err := th.tracksManyRepos(branch)
@@ -164,7 +172,8 @@ func TestListBranchTriagesAuthors(t *testing.T) {
 }
 
 // TestReadTriageStatusForgedNotices checks that a publish notice only counts
-// when vexflow wrote it, whoever else posts one.
+// when vexflow wrote it, whoever else posts one, and that a notice that
+// cannot be read is skipped.
 func TestReadTriageStatusForgedNotices(t *testing.T) {
 	t.Parallel()
 	notice, err := generatePublishNoticeComment(
@@ -202,6 +211,18 @@ func TestReadTriageStatusForgedNotices(t *testing.T) {
 			"outsider-before-assessment",
 			[]comment{{testOutsider, notice}},
 			api.StatusWaitingForAsessment,
+		},
+		{
+			"vexflow-malformed",
+			[]comment{{testApprover, api.CommandAffected}, {DefaultTriageAuthor, malformed}},
+			api.StatusWaitingForStatement,
+		},
+		{
+			"vexflow-malformed-then-published",
+			[]comment{
+				{testApprover, api.CommandAffected}, {DefaultTriageAuthor, malformed}, {DefaultTriageAuthor, notice},
+			},
+			api.StatusWaitingForClose,
 		},
 		{
 			"outsider-malformed",
