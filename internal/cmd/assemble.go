@@ -15,10 +15,13 @@ import (
 	"github.com/carabiner-dev/command/subject"
 	intoto "github.com/in-toto/attestation/go/v1"
 	vexattestation "github.com/openvex/go-vex/pkg/attestation"
+	sapi "github.com/policylabs/signer/api/v1"
+	"github.com/sirupsen/logrus"
 	"github.com/spf13/cobra"
 
 	api "github.com/openvex/vexflow/pkg/api/v1"
 	"github.com/openvex/vexflow/pkg/flow"
+	"github.com/openvex/vexflow/pkg/manifest"
 	ghpublish "github.com/openvex/vexflow/pkg/publish/github"
 	"github.com/openvex/vexflow/pkg/scanner/osv"
 	"github.com/openvex/vexflow/pkg/triage/github"
@@ -27,11 +30,14 @@ import (
 type assembleOptions struct {
 	repoOptions
 	outFileOptions
-	products      subject.Options
-	commit        string
-	includeBranch bool
-	attest        bool
-	sign          bool
+	products  subject.Options
+	manifests []string
+	// manifestSigners are the identities trusted to sign the manifests
+	manifestSigners []string
+	commit          string
+	includeBranch   bool
+	attest          bool
+	sign            bool
 }
 
 // productOptions returns the reusable subject options set up to read the
@@ -58,6 +64,16 @@ func (ao *assembleOptions) Validate() error {
 	if err := ao.products.Validate(); err != nil {
 		errs = append(errs, err)
 	}
+	if _, err := ao.manifestSignerIdentities(); err != nil {
+		errs = append(errs, err)
+	}
+	if len(ao.manifestSigners) > 0 && len(ao.manifests) == 0 {
+		errs = append(errs, errors.New("manifest signers set but no manifests to read (--manifest)"))
+	}
+	// A manifest tells what was built from a commit
+	if len(ao.manifests) > 0 && ao.commit == "" {
+		errs = append(errs, errors.New("reading artifacts from manifests requires a commit (--commit)"))
+	}
 
 	return errors.Join(errs...)
 }
@@ -78,6 +94,14 @@ func (ao *assembleOptions) AddFlags(cmd *cobra.Command) {
 	cmd.PersistentFlags().BoolVar(
 		&ao.includeBranch, "include-branch", false,
 		"keep the branch as a product of the statements when a commit or products are set",
+	)
+	cmd.PersistentFlags().StringArrayVar(
+		&ao.manifests, "manifest", nil,
+		"attestations file (SLSA provenance) to read the artifacts built from the commit from, to add them as products",
+	)
+	cmd.PersistentFlags().StringArrayVar(
+		&ao.manifestSigners, "manifest-signer", nil,
+		"identity trusted to sign the manifests, repeat for more (default: manifests are not verified)",
 	)
 	cmd.PersistentFlags().StringVar(
 		&ao.commit, "commit", "", "commit of the branch to assemble the document for, named as the product of the statements",
@@ -101,6 +125,53 @@ func (ao *assembleOptions) productDescriptors() ([]*intoto.ResourceDescriptor, e
 	return descriptors, nil
 }
 
+// manifestSignerIdentities returns the manifest signers: the identities
+// trusted to sign the manifests, parsed from their identity specs.
+func (ao *assembleOptions) manifestSignerIdentities() ([]*sapi.Identity, error) {
+	signers := make([]*sapi.Identity, 0, len(ao.manifestSigners))
+	for _, spec := range ao.manifestSigners {
+		id, err := sapi.NewIdentityFromSpec(spec)
+		if err != nil {
+			return nil, fmt.Errorf("parsing manifest signer identity %q: %w", spec, err)
+		}
+		signers = append(signers, id)
+	}
+	return signers, nil
+}
+
+// manifestDescriptors returns the artifacts the manifests say were built from
+// a commit of a repository. A manifest that names none is an error: it was
+// passed to get the artifacts of the commit, and a document that silently
+// lacks them would look complete.
+func (ao *assembleOptions) manifestDescriptors(repository, commit string) ([]*intoto.ResourceDescriptor, error) {
+	signers, err := ao.manifestSignerIdentities()
+	if err != nil {
+		return nil, err
+	}
+	if len(ao.manifests) > 0 && len(signers) == 0 {
+		logrus.Warn("The signatures of the manifests are not verified, set --manifest-signer to check who signed them")
+	}
+
+	artifacts := []*intoto.ResourceDescriptor{}
+	for _, path := range ao.manifests {
+		manifests, err := manifest.ReadFile(path, signers...)
+		if err != nil {
+			return nil, err
+		}
+		found, err := manifest.Artifacts(manifests, repository, commit)
+		if err != nil {
+			return nil, fmt.Errorf("reading artifacts from %s: %w", path, err)
+		}
+		if len(found) == 0 {
+			return nil, fmt.Errorf(
+				"%s names no artifacts built from commit %s of %s", path, commit, repository,
+			)
+		}
+		artifacts = append(artifacts, found...)
+	}
+	return artifacts, nil
+}
+
 func addAssemble(parentCmd *cobra.Command) {
 	opts := &assembleOptions{products: productOptions()}
 	assembleCommand := &cobra.Command{
@@ -119,6 +190,21 @@ concrete, name a commit with --commit (a full hash of a commit in the
 branch): the code is scanned at that commit and the statements name it as
 their product. Artifacts built from the code can be added as products with
 --product, as digests or as files to hash.
+
+The artifacts can also be read from a manifest: a document that tells what
+was built from the commit. Pass the SLSA provenance attestations of the
+build with --manifest (a sigstore bundle, a DSSE envelope or a .jsonl file
+of them) and every artifact they say was built from the commit is added as
+a product. It is an error if a manifest names none.
+
+Anyone able to hand you a manifest can add artifacts to the document. Set
+the identities trusted to sign them with --manifest-signer and only the
+manifests one of them signed are read, for example the SLSA attestation
+workflow run for the repository:
+
+  --manifest-signer 'sigstore(regexp)::https://token\.actions\.githubusercontent\.com::^https://github\.com/slsa-framework/actions/\.github/workflows/attest_actions\.yml@.*$'
+
+Without it the manifests are not verified: only pass those you trust.
 
 Once a commit or a product is set, the statements are no longer about the
 branch. Use --include-branch to keep it as a product next to them.
@@ -211,6 +297,14 @@ generated to STDOUT (or to the path specified by --out).
 			if err != nil {
 				return err
 			}
+
+			// Add the artifacts the manifests connect to the commit. An
+			// artifact also given as a product is only added once.
+			artifacts, err := opts.manifestDescriptors(branch.Repository, branch.TargetCommit)
+			if err != nil {
+				return err
+			}
+			products = manifest.Deduplicate(append(products, artifacts...))
 
 			assembleOpts := &flow.AssembleOptions{
 				Subjects:      products,
