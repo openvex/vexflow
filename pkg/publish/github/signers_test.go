@@ -4,12 +4,12 @@
 package github
 
 import (
-	"errors"
 	"testing"
 
-	"github.com/policylabs/attestation"
 	sapi "github.com/policylabs/signer/api/v1"
 	"github.com/stretchr/testify/require"
+
+	api "github.com/openvex/vexflow/pkg/api/v1"
 )
 
 const (
@@ -19,77 +19,55 @@ const (
 	testWorkflow = "https://github.com/" + DefaultSignerWorkflow
 	testEmail    = "someone@example.com"
 	testGoogle   = "https://accounts.google.com"
+
+	// sigPerson names the test signature of a person
+	sigPerson = "person"
 )
 
-// fakeEnvelope is an attestation that verifies to a canned result
-type fakeEnvelope struct {
-	attestation.Envelope
-	name         string
-	verification *sapi.Verification
-	err          error
-	verified     bool
-}
-
-func (fe *fakeEnvelope) Verify(...any) error {
-	fe.verified = true
-	return fe.err
-}
-
-func (fe *fakeEnvelope) GetVerification() attestation.Verification {
-	// The result is only there after verifying
-	if !fe.verified || fe.verification == nil {
-		return nil
-	}
-	return fe.verification
-}
-
-// signedBy returns an attestation with a valid signature of a GitHub Actions
+// signedBy returns the verification of a valid signature of a GitHub Actions
 // workflow (san) run for a repository (source).
-func signedBy(name, issuer, san, source string) *fakeEnvelope {
-	return &fakeEnvelope{name: name, verification: &sapi.Verification{
+func signedBy(issuer, san, source string) *sapi.Verification {
+	return &sapi.Verification{
 		Signature: &sapi.SignatureVerification{
 			Verified: true,
 			Identities: []*sapi.Identity{{Sigstore: &sapi.IdentitySigstore{
 				Issuer: issuer, Identity: san, SourceRepositoryUri: source,
 			}}},
 		},
-	}}
+	}
 }
 
-func TestTrustedEnvelopes(t *testing.T) {
+// TestTriageSigners checks which signatures the triage signers match. The
+// discovery agent drops the attestations whose signature matches none.
+func TestTriageSigners(t *testing.T) {
 	t.Parallel()
 
-	badSignature := signedBy("bad-signature", actionsIssuer, testWorkflow+"@refs/tags/v1.0.0", testTriage)
-	badSignature.verification.Signature.Verified = false
-
-	newEnvelopes := func() []attestation.Envelope {
-		return []attestation.Envelope{
-			signedBy("tag", actionsIssuer, testWorkflow+"@refs/tags/v1.0.0", testTriage),
-			signedBy("commit", actionsIssuer, testWorkflow+"@1decce633fdb558e821da92c869f44fe0398a6df", testTriage),
-			// The reusable workflow called from another repository
-			signedBy("other-caller", actionsIssuer, testWorkflow+"@refs/tags/v1.0.0", "https://github.com/mallory/.vexflow"),
-			// A workflow of the triage repository itself
-			signedBy(
-				"own-workflow", actionsIssuer,
-				testTriage+"/.github/workflows/other.yaml@refs/heads/main", testTriage,
-			),
-			// Lookalikes of the reusable workflow
-			signedBy("other-org", actionsIssuer, "https://github.com/mallory/actions/.github/workflows/triage.yaml@refs/heads/main", testTriage),
-			signedBy("prefixed", actionsIssuer, "https://evil.example/"+testWorkflow+"@refs/tags/v1.0.0", testTriage),
-			signedBy("no-ref", actionsIssuer, testWorkflow+"@", testTriage),
-			signedBy("other-issuer", testGoogle, testWorkflow+"@refs/tags/v1.0.0", testTriage),
-			signedBy("person", testGoogle, testEmail, ""),
-			badSignature,
-			&fakeEnvelope{name: "unsigned"},
-			&fakeEnvelope{name: "verify-error", err: errors.New("no trust root")},
-		}
+	signatures := []struct {
+		name         string
+		verification *sapi.Verification
+	}{
+		{"tag", signedBy(actionsIssuer, testWorkflow+"@refs/tags/v1.0.0", testTriage)},
+		{"commit", signedBy(actionsIssuer, testWorkflow+"@1decce633fdb558e821da92c869f44fe0398a6df", testTriage)},
+		// The reusable workflow called from another repository
+		{"other-caller", signedBy(actionsIssuer, testWorkflow+"@refs/tags/v1.0.0", "https://github.com/mallory/.vexflow")},
+		// A workflow of the triage repository itself
+		{"own-workflow", signedBy(actionsIssuer, testTriage+"/.github/workflows/other.yaml@refs/heads/main", testTriage)},
+		// Lookalikes of the reusable workflow
+		{"other-org", signedBy(actionsIssuer, "https://github.com/mallory/actions/.github/workflows/triage.yaml@refs/heads/main", testTriage)},
+		{"prefixed", signedBy(actionsIssuer, "https://evil.example/"+testWorkflow+"@refs/tags/v1.0.0", testTriage)},
+		{"no-ref", signedBy(actionsIssuer, testWorkflow+"@", testTriage)},
+		{"other-issuer", signedBy(testGoogle, testWorkflow+"@refs/tags/v1.0.0", testTriage)},
+		{sigPerson, signedBy(testGoogle, testEmail, "")},
 	}
-	names := func(envelopes []attestation.Envelope) []string {
-		ret := make([]string, 0, len(envelopes))
-		for _, env := range envelopes {
-			fe, ok := env.(*fakeEnvelope)
-			require.True(t, ok)
-			ret = append(ret, fe.name)
+	matched := func(p *Publisher) []string {
+		ret := []string{}
+		for _, sig := range signatures {
+			for _, id := range p.signers() {
+				if sig.verification.MatchesIdentity(id) {
+					ret = append(ret, sig.name)
+					break
+				}
+			}
 		}
 		return ret
 	}
@@ -97,12 +75,12 @@ func TestTrustedEnvelopes(t *testing.T) {
 	// By default only the reusable workflow called from the triage repository
 	p, err := New(WithOrg(testOrg), WithRepo(testRepo))
 	require.NoError(t, err)
-	require.Equal(t, []string{"tag", "commit"}, names(trustedEnvelopes(newEnvelopes(), p.signers())))
+	require.Equal(t, []string{"tag", "commit"}, matched(p))
 
 	// Configured signers replace the default
 	p, err = New(WithOrg(testOrg), WithRepo(testRepo), WithTriageSigners("sigstore::"+testGoogle+"::"+testEmail))
 	require.NoError(t, err)
-	require.Equal(t, []string{"person"}, names(trustedEnvelopes(newEnvelopes(), p.signers())))
+	require.Equal(t, []string{sigPerson}, matched(p))
 
 	// Any of them is enough
 	p, err = New(
@@ -113,11 +91,17 @@ func TestTrustedEnvelopes(t *testing.T) {
 		),
 	)
 	require.NoError(t, err)
-	require.Equal(t, []string{"own-workflow", "person"}, names(trustedEnvelopes(newEnvelopes(), p.signers())))
-
-	// Nothing to trust, nothing returned
-	require.Empty(t, trustedEnvelopes(newEnvelopes(), nil))
+	require.Equal(t, []string{"own-workflow", sigPerson}, matched(p))
 
 	_, err = New(WithTriageSigners("not an identity"))
+	require.Error(t, err)
+}
+
+func TestReadBranchVEX(t *testing.T) {
+	t.Parallel()
+	// Without a repository there is no store to read
+	p, err := New()
+	require.NoError(t, err)
+	_, err = p.ReadBranchVEX(&api.Branch{Repository: "github.com/example/project", Name: "main"})
 	require.Error(t, err)
 }

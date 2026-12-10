@@ -12,6 +12,7 @@ require (
 	github.com/google/osv-scanner/v2 v2.7.1
 	github.com/google/uuid v1.6.0
 	github.com/in-toto/attestation v1.2.0
+	github.com/openvex/discovery v0.2.1-0.20261210021413-f0aa56280135
 	github.com/openvex/go-vex v0.2.10
 	github.com/package-url/packageurl-go v0.1.7
 	github.com/policylabs/attestation v0.3.1
@@ -253,7 +254,7 @@ require (
 	github.com/sergi/go-diff v1.4.0 // indirect
 	github.com/shibumi/go-pathspec v1.3.0 // indirect
 	github.com/shirou/gopsutil v3.21.11+incompatible // indirect
-	github.com/sigstore/cosign/v3 v3.1.2 // indirect
+	github.com/sigstore/cosign/v3 v3.1.3 // indirect
 	github.com/sigstore/gitsign v0.17.1 // indirect
 	github.com/sigstore/protobuf-specs v0.5.2 // indirect
 	github.com/sigstore/rekor v1.5.4 // indirect

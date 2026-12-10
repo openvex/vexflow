@@ -627,6 +627,8 @@ github.com/opencontainers/image-spec v1.1.1 h1:y0fUlFfIZhPF1W537XOLg0/fcx6zcHCJw
 github.com/opencontainers/image-spec v1.1.1/go.mod h1:qpqAh3Dmcf36wStyyWU+kCeDgrGnAve2nCC8+7h8Q0M=
 github.com/opencontainers/runtime-spec v1.3.0 h1:YZupQUdctfhpZy3TM39nN9Ika5CBWT5diQ8ibYCRkxg=
 github.com/opencontainers/runtime-spec v1.3.0/go.mod h1:jwyrGlmzljRJv/Fgzds9SsS/C5hL+LL3ko9hs6T5lQ0=
+github.com/openvex/discovery v0.2.1-0.20261210021413-f0aa56280135 h1:kL5KhUYcfam2U+Jjh127ow1C9dPVgeBfjHJjF6H8Fjw=
+github.com/openvex/discovery v0.2.1-0.20261210021413-f0aa56280135/go.mod h1:Den85R4quUnB++n1vR1slJ51aSxT6nhFUoNZnrW23yc=
 github.com/openvex/go-vex v0.2.10 h1:DD5yZjNdJ6eQRRDx13ZKSCka5RhOn7nMdsuCKIFMoXo=
 github.com/openvex/go-vex v0.2.10/go.mod h1:nYfVA/DsPuP+QAh/rDPYVZIvMQMymJ5f8OSVBQNG4oo=
 github.com/ossf/osv-schema/bindings/go v0.0.0-20261026052736-6410c13304f9 h1:fAbDzdGbPrOkD4GmSxdHmPmDAgDZJDIjKMZ1DVUuYFM=
@@ -698,8 +700,8 @@ github.com/shibumi/go-pathspec v1.3.0 h1:QUyMZhFo0Md5B8zV8x2tesohbb5kfbpTi9rBnKh
 github.com/shibumi/go-pathspec v1.3.0/go.mod h1:Xutfslp817l2I1cZvgcfeMQJG5QnU2lh5tVaaMCl3jE=
 github.com/shirou/gopsutil v3.21.11+incompatible h1:+1+c1VGhc88SSonWP6foOcLhvnKlUeu/erjjvaPEYiI=
 github.com/shirou/gopsutil v3.21.11+incompatible/go.mod h1:5b4v6he4MtMOwMlS0TUMTu2PcXUg8+E1lC7eC3UO/RA=
-github.com/sigstore/cosign/v3 v3.1.2 h1:AlWkztipzFHLGfLECkUwcC2a2EbpzKOsElge1vcRNcs=
-github.com/sigstore/cosign/v3 v3.1.2/go.mod h1:BuXM5YXK96YuSih+9h1aMDgwdJDaZO9/8ZaPo/mUcr4=
+github.com/sigstore/cosign/v3 v3.1.3 h1:001JQRI/PJ/5T+g/kJ1KTvKFbb322+fomc+pHDZ/6sg=
+github.com/sigstore/cosign/v3 v3.1.3/go.mod h1:DmjtYkWDMdbG26X+QSOPB6QQGkLjRjQCIxxNs6wV6bA=
 github.com/sigstore/gitsign v0.17.1 h1:36xBG3tFHuJWzAtsm+CCy7zJac5RKr6hBZfGiT2V0Y4=
 github.com/sigstore/gitsign v0.17.1/go.mod h1:YF2EGXv4hSRX+8Xf/E2B9LhNCWYE4T7LhRZOmcSKXZU=
 github.com/sigstore/protobuf-specs v0.5.2 h1:RSWWUY8QrVTxbYH00jY/jg2e7YnjzrpwP+PeHTMll0E=

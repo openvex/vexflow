@@ -10,16 +10,13 @@ import (
 	"fmt"
 	"time"
 
-	vexattestation "github.com/openvex/go-vex/pkg/attestation"
+	"github.com/openvex/discovery/pkg/discovery"
 	"github.com/openvex/go-vex/pkg/vex"
 	"github.com/policylabs/attestation"
-	"github.com/policylabs/collector"
 	bundleenv "github.com/policylabs/collector/envelope/bundle"
-	"github.com/policylabs/collector/filters"
 	cdgh "github.com/policylabs/collector/repository/github"
 	"github.com/policylabs/signer"
 	sapi "github.com/policylabs/signer/api/v1"
-	"github.com/sirupsen/logrus"
 	"google.golang.org/protobuf/proto"
 
 	api "github.com/openvex/vexflow/pkg/api/v1"
@@ -108,24 +105,15 @@ func (p *Publisher) PublishAttestation(att attestation.Statement) (*api.Statemen
 	}, nil
 }
 
-// vexEnvelopes returns the attestations of OpenVEX documents in a list:
-// those with one of the predicate types go-vex takes as OpenVEX.
-func vexEnvelopes(attestations []attestation.Envelope) []attestation.Envelope {
-	types := make(map[attestation.PredicateType]struct{}, len(vexattestation.PredicateTypes))
-	for _, t := range vexattestation.PredicateTypes {
-		types[t] = struct{}{}
-	}
-	query := attestation.NewQuery().WithFilter(&filters.PredicateTypeMatcher{
-		PredicateTypes: types,
-	})
-	return query.Run(attestations, attestation.WithMode(attestation.QueryModeOr))
-}
-
+// ReadBranchVEX returns the attestations of the VEX documents of a branch
+// in the attestations store of the repository. The discovery agent fetches
+// them, verifies their signatures and only returns those signed by one of
+// the triage signers: anyone able to write to the store can add statements
+// to it.
 func (p *Publisher) ReadBranchVEX(branch *api.Branch) ([]attestation.Envelope, error) {
 	if p.Options.Org == "" || p.Options.Repo == "" {
 		return nil, errors.New("no repository data set in options")
 	}
-	// Build the github attestations driver and the collector agent.
 	driver, err := cdgh.New(
 		cdgh.WithOwner(p.Options.Org),
 		cdgh.WithRepo(p.Options.Repo),
@@ -133,27 +121,14 @@ func (p *Publisher) ReadBranchVEX(branch *api.Branch) ([]attestation.Envelope, e
 	if err != nil {
 		return nil, fmt.Errorf("building github attestations driver: %w", err)
 	}
-	agent, err := collector.New(collector.WithRepository(driver))
-	if err != nil {
-		return nil, fmt.Errorf("building collector agent: %w", err)
-	}
-	attestations, err := agent.FetchAttestationsBySubject(context.Background(), []attestation.Subject{
-		branch.ToResourceDescriptor(),
-	})
+
+	agent := discovery.NewAgent()
+	agent.AddRepository(driver)
+	agent.AddTrustedSigner(p.signers()...)
+
+	vexes, err := agent.ProbeSubjectEnvelopes(branch.ToResourceDescriptor())
 	if err != nil {
 		return nil, fmt.Errorf("fetching branch attestations: %w", err)
 	}
-
-	// Filter attestations to return only the VEX docs.
-	vexes := vexEnvelopes(attestations)
-
-	// Only the statements signed by an identity we trust count
-	trusted := trustedEnvelopes(vexes, p.signers())
-	if len(trusted) != len(vexes) {
-		logrus.Warnf(
-			"Ignored %d of %d VEX attestations of the branch: not signed by a trusted identity",
-			len(vexes)-len(trusted), len(vexes),
-		)
-	}
-	return trusted, nil
+	return vexes, nil
 }
