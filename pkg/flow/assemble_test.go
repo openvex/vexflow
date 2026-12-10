@@ -373,3 +373,77 @@ func TestTriagesToAttestation(t *testing.T) {
 	})
 	require.Error(t, err)
 }
+
+func TestUnderInvestigation(t *testing.T) {
+	t.Parallel()
+	const (
+		otherPackage = "pkg:golang/example.com/other@v2.0.0"
+		ghsa         = "GHSA-aaaa-bbbb-cccc"
+	)
+	vuln := func(id, purl string, aliases ...string) *api.Vulnerability {
+		v := &api.Vulnerability{ID: id, Aliases: aliases, Summary: "A bug"}
+		if purl != "" {
+			v.Component = &api.Package{Purl: purl}
+		}
+		return v
+	}
+	vexed := []*vex.Statement{
+		{Vulnerability: vex.Vulnerability{Name: testVulnerability}, Status: vex.StatusNotAffected},
+		// A statement that names the vulnerability by an alias
+		{Vulnerability: vex.Vulnerability{Name: "CVE-2025-0200", Aliases: []vex.VulnerabilityID{ghsa}}, Status: vex.StatusFixed},
+		nil,
+	}
+
+	pending := underInvestigation(vexed, []*api.Vulnerability{
+		// With statements: by its id, by an alias of the statement and by
+		// an alias of its own
+		vuln(testVulnerability, testSubcomponent),
+		vuln(ghsa, testSubcomponent),
+		vuln("GO-2025-0001", testSubcomponent, "CVE-2025-0200"),
+		// Without: one found in two packages, twice in one of them
+		vuln("CVE-2025-0300", testSubcomponent, "GHSA-xxxx-yyyy-zzzz"),
+		vuln("CVE-2025-0300", otherPackage),
+		vuln("CVE-2025-0300", testSubcomponent),
+		// One with no package and broken entries
+		vuln("CVE-2025-0400", ""),
+		vuln("", testSubcomponent),
+		nil,
+	})
+	require.Len(t, pending, 2)
+
+	require.Equal(t, vex.VulnerabilityID("CVE-2025-0300"), pending[0].Vulnerability.Name)
+	require.Equal(t, []vex.VulnerabilityID{"GHSA-xxxx-yyyy-zzzz"}, pending[0].Vulnerability.Aliases)
+	require.Equal(t, vex.StatusUnderInvestigation, pending[0].Status)
+	require.Nil(t, pending[0].Timestamp)
+	require.Len(t, pending[0].Products, 1)
+	subcomponents := make([]string, 0, len(pending[0].Products[0].Subcomponents))
+	for _, sc := range pending[0].Products[0].Subcomponents {
+		subcomponents = append(subcomponents, sc.ID)
+	}
+	require.Equal(t, []string{testSubcomponent, otherPackage}, subcomponents)
+
+	require.Equal(t, vex.VulnerabilityID("CVE-2025-0400"), pending[1].Vulnerability.Name)
+	require.Empty(t, pending[1].Products[0].Subcomponents)
+
+	// The products are set as in any other statement, keeping the packages
+	commit := strings.Repeat("ab", 20)
+	branch := &api.Branch{Repository: testRepository, Name: testBranch, TargetCommit: commit}
+	setStatementProducts(pending, branch, &AssembleOptions{})
+	require.Len(t, pending[0].Products, 1)
+	require.Equal(t, "git+https://"+testRepository+"@"+commit, pending[0].Products[0].ID)
+	require.Len(t, pending[0].Products[0].Subcomponents, 2)
+
+	// The statements make a valid document
+	doc := vex.New()
+	for _, s := range pending {
+		doc.Statements = append(doc.Statements, *s)
+	}
+	for i := range doc.Statements {
+		require.NoError(t, doc.Statements[i].Validate())
+	}
+
+	// Nothing found or everything with a statement: nothing to add
+	require.Empty(t, underInvestigation(vexed, nil))
+	require.Empty(t, underInvestigation(vexed, []*api.Vulnerability{vuln(testVulnerability, testSubcomponent)}))
+	require.Len(t, underInvestigation(nil, []*api.Vulnerability{vuln(testVulnerability, testSubcomponent)}), 1)
+}

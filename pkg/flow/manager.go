@@ -481,6 +481,13 @@ type AssembleOptions struct {
 	// they have something more concrete to talk about: the target commit of
 	// the branch or subjects.
 	IncludeBranch bool
+
+	// UnderInvestigation adds a statement with the under_investigation
+	// status for each vulnerability found that no statement talks about:
+	// those not triaged yet. Without it they are left out, and a document
+	// with no statements can mean that nothing was found or that nothing
+	// has been assessed.
+	UnderInvestigation bool
 }
 
 // includesBranch returns true when the document of the branch talks about
@@ -618,6 +625,57 @@ func setStatementProducts(statements []*vex.Statement, branch *api.Branch, opts 
 	}
 }
 
+// underInvestigation returns a statement with the under_investigation status
+// for each of the vulnerabilities that none of the statements talks about,
+// by any of its identifiers. A vulnerability reported in more than one
+// package gets one statement, with all of them as subcomponents. The
+// statements have no timestamp: they take that of their document.
+func underInvestigation(statements []*vex.Statement, vulns []*api.Vulnerability) []*vex.Statement {
+	covered := func(vuln *api.Vulnerability) bool {
+		ids := append([]string{vuln.ID}, vuln.Aliases...)
+		for _, s := range statements {
+			if s == nil {
+				continue
+			}
+			if slices.ContainsFunc(ids, s.Vulnerability.Matches) {
+				return true
+			}
+		}
+		return false
+	}
+
+	ret := []*vex.Statement{}
+	byID := map[string]*vex.Statement{}
+	for _, vuln := range vulns {
+		if vuln == nil || vuln.ID == "" || covered(vuln) {
+			continue
+		}
+		s, ok := byID[vuln.ID]
+		if !ok {
+			s = &vex.Statement{
+				Vulnerability: *vuln.ToVex(),
+				Status:        vex.StatusUnderInvestigation,
+				// The products are set when assembling, only the
+				// subcomponents are kept.
+				Products: []vex.Product{{}},
+			}
+			byID[vuln.ID] = s
+			ret = append(ret, s)
+		}
+
+		comp := vuln.VexComponent()
+		if comp == nil {
+			continue
+		}
+		if !slices.ContainsFunc(s.Products[0].Subcomponents, func(sc vex.Subcomponent) bool {
+			return sc.ID == comp.ID
+		}) {
+			s.Products[0].Subcomponents = append(s.Products[0].Subcomponents, vex.Subcomponent{Component: *comp})
+		}
+	}
+	return ret
+}
+
 // AssembleBranchDocument gathers all VEX data applicable to vulnerabilities
 // present in the branch. When the branch has a target commit, the code is
 // scanned at that commit and the statements of the document are about it.
@@ -626,6 +684,9 @@ func setStatementProducts(statements []*vex.Statement, branch *api.Branch, opts 
 // branch when there is no commit or subjects, or the options say so. This is
 // intended to be run at build time, to compile all exploitability data for
 // the project.
+//
+// The vulnerabilities found that have no statement are left out, or added as
+// under investigation when the options say so.
 func (mgr *Manager) AssembleBranchDocument(branch *api.Branch, opts *AssembleOptions) (*vex.VEX, error) {
 	// Ensure clones
 	if err := mgr.impl.EnsureBranchClones(&mgr.Options, []*api.Branch{branch}); err != nil {
@@ -655,6 +716,14 @@ func (mgr *Manager) AssembleBranchDocument(branch *api.Branch, opts *AssembleOpt
 	statements, err := mgr.impl.FilterApplicableStatements(vexes, vulns)
 	if err != nil {
 		return nil, fmt.Errorf("filtering statements: %w", err)
+	}
+
+	if opts != nil && opts.UnderInvestigation {
+		pending := underInvestigation(statements, vulns)
+		if len(pending) > 0 {
+			logrus.Infof("%d vulnerabilities with no VEX statement marked as under investigation", len(pending))
+		}
+		statements = append(statements, pending...)
 	}
 
 	setStatementProducts(statements, branch, opts)

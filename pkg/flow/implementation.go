@@ -567,8 +567,8 @@ func (di *defaultImplementation) FilterApplicableStatements(docs []*vex.VEX, vul
 		vexindex.WithVulnerabilities(vexVulns...),
 	)
 
-	// TODO(puerco): Here, we should have an option to generate affected
-	// statements for any vuln that was not vexed.
+	// The vulnerabilities with no statement are handled when assembling,
+	// see AssembleOptions.UnderInvestigation.
 	return statements, nil
 }
 

@@ -36,8 +36,10 @@ type assembleOptions struct {
 	manifestSigners []string
 	commit          string
 	includeBranch   bool
-	attest          bool
-	sign            bool
+	// underInvestigation adds statements for the untriaged vulnerabilities
+	underInvestigation bool
+	attest             bool
+	sign               bool
 }
 
 // productOptions returns the reusable subject options set up to read the
@@ -94,6 +96,10 @@ func (ao *assembleOptions) AddFlags(cmd *cobra.Command) {
 	cmd.PersistentFlags().BoolVar(
 		&ao.includeBranch, "include-branch", false,
 		"keep the branch as a product of the statements when a commit or products are set",
+	)
+	cmd.PersistentFlags().BoolVar(
+		&ao.underInvestigation, "under-investigation", true,
+		"add an under_investigation statement for each vulnerability found that has no VEX statement yet",
 	)
 	cmd.PersistentFlags().StringArrayVar(
 		&ao.manifests, "manifest", nil,
@@ -216,6 +222,12 @@ or not. With --sign the attestation is signed and written as a sigstore
 bundle. The signer is whoever runs vexflow: the workflow, when it runs in
 GitHub Actions.
 
+A vulnerability found in the code that has no VEX statement yet, because
+its triage is not done, gets a statement with the under_investigation
+status. This way a document with no statements means one thing: nothing was
+found. Turn it off with --under-investigation=false to only get the
+statements made in the triage.
+
 To compute  the needed data, vexflow will:
 
 1. Clone the repository and run the configured scanner on the commit
@@ -307,8 +319,9 @@ generated to STDOUT (or to the path specified by --out).
 			products = manifest.Deduplicate(append(products, artifacts...))
 
 			assembleOpts := &flow.AssembleOptions{
-				Subjects:      products,
-				IncludeBranch: opts.includeBranch,
+				Subjects:           products,
+				IncludeBranch:      opts.includeBranch,
+				UnderInvestigation: opts.underInvestigation,
 			}
 			doc, err := mgr.AssembleBranchDocument(branch, assembleOpts)
 			if err != nil {
