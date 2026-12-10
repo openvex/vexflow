@@ -8,13 +8,14 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"regexp"
+	"path/filepath"
 	"strings"
 
-	"github.com/carabiner-dev/hasher"
+	"github.com/carabiner-dev/command"
+	"github.com/carabiner-dev/command/subject"
 	intoto "github.com/in-toto/attestation/go/v1"
+	vexattestation "github.com/openvex/go-vex/pkg/attestation"
 	"github.com/spf13/cobra"
-	"sigs.k8s.io/release-utils/helpers"
 
 	api "github.com/openvex/vexflow/pkg/api/v1"
 	"github.com/openvex/vexflow/pkg/flow"
@@ -23,15 +24,26 @@ import (
 	"github.com/openvex/vexflow/pkg/triage/github"
 )
 
-var (
-	hashRegexStr = `^(\bsha1\b|\bsha256\b|\bsha512\b|\bsha3\b|\bgitCommit\b):([a-f0-9]+)$`
-	hashRegex    *regexp.Regexp
-)
-
 type assembleOptions struct {
 	repoOptions
 	outFileOptions
-	productFile []string
+	products      subject.Options
+	commit        string
+	includeBranch bool
+	attest        bool
+	sign          bool
+}
+
+// productOptions returns the reusable subject options set up to read the
+// products of the document: the same values, under a --product flag.
+func productOptions() subject.Options {
+	opts := subject.Options{}
+	opts.Config().Flags["subject"] = command.FlagConfig{
+		Short: "p",
+		Long:  "product",
+		Help:  "additional product of the statements: a digest (algorithm:value) or the path to a file to hash",
+	}
+	return opts
 }
 
 // Validates the options in context with arguments
@@ -43,6 +55,9 @@ func (ao *assembleOptions) Validate() error {
 	if err := ao.outFileOptions.Validate(); err != nil {
 		errs = append(errs, err)
 	}
+	if err := ao.products.Validate(); err != nil {
+		errs = append(errs, err)
+	}
 
 	return errors.Join(errs...)
 }
@@ -51,26 +66,73 @@ func (ao *assembleOptions) Validate() error {
 func (ao *assembleOptions) AddFlags(cmd *cobra.Command) {
 	ao.repoOptions.AddFlags(cmd)
 	ao.outFileOptions.AddFlags(cmd)
-	cmd.PersistentFlags().StringSliceVarP(
-		&ao.productFile, "product", "p", nil, "files or hashes to add as additional products",
+	ao.products.AddFlags(cmd)
+	cmd.PersistentFlags().BoolVar(
+		&ao.attest, "attest", false,
+		"write the document as the predicate of an in-toto attestation of the commit, products and branch it is about",
+	)
+	cmd.PersistentFlags().BoolVar(
+		&ao.sign, "sign", false,
+		"sign the attestation and write it as a sigstore bundle (implies --attest)",
+	)
+	cmd.PersistentFlags().BoolVar(
+		&ao.includeBranch, "include-branch", false,
+		"keep the branch as a product of the statements when a commit or products are set",
+	)
+	cmd.PersistentFlags().StringVar(
+		&ao.commit, "commit", "", "commit of the branch to assemble the document for, named as the product of the statements",
 	)
 }
 
+// productDescriptors returns the products read from the command line. The
+// products given as files are named after them.
+func (ao *assembleOptions) productDescriptors() ([]*intoto.ResourceDescriptor, error) {
+	descriptors, err := ao.products.ResourceDescriptors()
+	if err != nil {
+		return nil, fmt.Errorf("reading products: %w", err)
+	}
+	for i, raw := range ao.products.Subjects {
+		if subject.LooksLikeDigest(raw) {
+			continue
+		}
+		descriptors[i].Uri = raw
+		descriptors[i].Name = filepath.Base(raw)
+	}
+	return descriptors, nil
+}
+
 func addAssemble(parentCmd *cobra.Command) {
-	opts := &assembleOptions{}
+	opts := &assembleOptions{products: productOptions()}
 	assembleCommand := &cobra.Command{
 		Short: "assemble a build document from branch data",
 		Long: `
-vexflow assemble: build an OpenVEX document for a branch
+vexflow assemble: build an OpenVEX document for a commit of a branch
 
 The assemble document gathers all the applicable VEX data for a branch and 
 builds an OpenVEX document with all statements that apply to it. This
 subcommand is useful to compute the VEX data capturing the exploitability
-data of a branch just before cutting a release.
+data of a branch when cutting a release.
+
+By default the last commit of the branch is scanned and the statements in
+the document are about the branch. To get statements about something
+concrete, name a commit with --commit (a full hash of a commit in the
+branch): the code is scanned at that commit and the statements name it as
+their product. Artifacts built from the code can be added as products with
+--product, as digests or as files to hash.
+
+Once a commit or a product is set, the statements are no longer about the
+branch. Use --include-branch to keep it as a product next to them.
+
+With --attest the document is written as the predicate of an in-toto
+attestation. Its subjects are the commit and all the products (and the
+branch, when the statements are about it), whether the statements name them
+or not. With --sign the attestation is signed and written as a sigstore
+bundle. The signer is whoever runs vexflow: the workflow, when it runs in
+GitHub Actions.
 
 To compute  the needed data, vexflow will:
 
-1. Clone the repository and run the configured scanner
+1. Clone the repository and run the configured scanner on the commit
 
 2. Gather all available VEX data
 
@@ -119,7 +181,7 @@ generated to STDOUT (or to the path specified by --out).
 			publisher, err := ghpublish.New(
 				ghpublish.WithOrg(backendOrg),
 				ghpublish.WithRepo(backendRepo),
-				ghpublish.WithSigners(opts.Signers...),
+				ghpublish.WithTriageSigners(opts.TriageSigners...),
 			)
 			if err != nil {
 				return err
@@ -141,30 +203,39 @@ generated to STDOUT (or to the path specified by --out).
 			branch := &api.Branch{
 				Repository: fmt.Sprintf("github.com/%s/%s", org, repo),
 				Name:       opts.BranchName,
+				// Git prints hashes in lowercase
+				TargetCommit: strings.ToLower(opts.commit),
 			}
 
-			h := hasher.New()
-			files := []string{}
-			descriptors := []*intoto.ResourceDescriptor{}
-			for _, pf := range opts.productFile {
-				if helpers.Exists(pf) {
-					files = append(files, pf)
-				} else {
-					rd := stringToDescriptor(pf)
-					if rd != nil {
-						descriptors = append(descriptors, rd)
-					}
-				}
-			}
-			hashes, err := h.HashFiles(files)
+			products, err := opts.productDescriptors()
 			if err != nil {
 				return err
 			}
-			descriptors = append(descriptors, hashes.ToResourceDescriptors()...)
 
-			doc, err := mgr.AssembleBranchDocument(branch, descriptors...)
+			assembleOpts := &flow.AssembleOptions{
+				Subjects:      products,
+				IncludeBranch: opts.includeBranch,
+			}
+			doc, err := mgr.AssembleBranchDocument(branch, assembleOpts)
 			if err != nil {
 				return fmt.Errorf("assembling doc: %w", err)
+			}
+
+			// Attest and sign before opening the output file, not to leave
+			// an empty one behind when it fails.
+			var att *vexattestation.Attestation
+			var bundle []byte
+			if opts.attest || opts.sign {
+				att, err = mgr.AttestBranchDocument(doc, branch, assembleOpts)
+				if err != nil {
+					return fmt.Errorf("attesting doc: %w", err)
+				}
+			}
+			if opts.sign {
+				bundle, err = flow.SignAttestation(att)
+				if err != nil {
+					return err
+				}
 			}
 
 			var out io.Writer = os.Stdout
@@ -176,31 +247,17 @@ generated to STDOUT (or to the path specified by --out).
 				defer f.Close() //nolint:errcheck
 				out = f
 			}
-			return doc.ToJSON(out)
+			switch {
+			case bundle != nil:
+				_, err = out.Write(append(bundle, '\n'))
+				return err
+			case att != nil:
+				return att.ToJSON(out)
+			default:
+				return doc.ToJSON(out)
+			}
 		},
 	}
 	opts.AddFlags(assembleCommand)
 	parentCmd.AddCommand(assembleCommand)
-}
-
-func stringToDescriptor(subjString string) *intoto.ResourceDescriptor {
-	if hashRegex == nil {
-		hashRegex = regexp.MustCompile(hashRegexStr)
-	}
-
-	// If the string matches algo:hexValue then we never try to look
-	// for a file. Never.
-	pts := hashRegex.FindStringSubmatch(subjString)
-	if pts == nil {
-		return nil
-	}
-
-	algo := strings.ToLower(pts[1])
-	if _, ok := intoto.HashAlgorithms[algo]; !ok {
-		return nil
-	}
-
-	return &intoto.ResourceDescriptor{
-		Digest: map[string]string{algo: pts[2]},
-	}
 }

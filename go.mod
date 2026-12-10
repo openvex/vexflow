@@ -3,7 +3,7 @@ module github.com/openvex/vexflow
 go 1.27.3
 
 require (
-	github.com/carabiner-dev/hasher v0.3.0
+	github.com/carabiner-dev/command v0.3.5
 	github.com/carabiner-dev/osv v0.1.2
 	github.com/carabiner-dev/vcslocator v0.5.2
 	github.com/charmbracelet/lipgloss v1.1.1
@@ -12,7 +12,8 @@ require (
 	github.com/google/osv-scanner/v2 v2.7.1
 	github.com/google/uuid v1.6.0
 	github.com/in-toto/attestation v1.2.0
-	github.com/openvex/go-vex v0.2.9
+	github.com/openvex/discovery v0.2.1-0.20261210021413-f0aa56280135
+	github.com/openvex/go-vex v0.2.10
 	github.com/package-url/packageurl-go v0.1.7
 	github.com/policylabs/attestation v0.3.1
 	github.com/policylabs/collector v0.5.0
@@ -85,10 +86,10 @@ require (
 	github.com/bazelbuild/buildtools v0.0.0-20260716142318-04cf7de1434f // indirect
 	github.com/blang/semver/v4 v4.0.0 // indirect
 	github.com/canonical/chisel-manifest v1.2.0 // indirect
-	github.com/carabiner-dev/command v0.3.5 // indirect
 	github.com/carabiner-dev/deadrop v0.0.0-20260228173914-d95e9ea2877d // indirect
 	github.com/carabiner-dev/ghrfs v0.3.8 // indirect
 	github.com/carabiner-dev/github v0.2.4 // indirect
+	github.com/carabiner-dev/hasher v0.3.0 // indirect
 	github.com/carabiner-dev/jsonl v0.2.2 // indirect
 	github.com/carabiner-dev/openeox v1.0.0 // indirect
 	github.com/carabiner-dev/sbomfs v0.2.1 // indirect
@@ -253,7 +254,7 @@ require (
 	github.com/sergi/go-diff v1.4.0 // indirect
 	github.com/shibumi/go-pathspec v1.3.0 // indirect
 	github.com/shirou/gopsutil v3.21.11+incompatible // indirect
-	github.com/sigstore/cosign/v3 v3.1.2 // indirect
+	github.com/sigstore/cosign/v3 v3.1.3 // indirect
 	github.com/sigstore/gitsign v0.17.1 // indirect
 	github.com/sigstore/protobuf-specs v0.5.2 // indirect
 	github.com/sigstore/rekor v1.5.4 // indirect

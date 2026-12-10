@@ -4,6 +4,7 @@
 package flow
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -14,11 +15,13 @@ import (
 	"github.com/carabiner-dev/osv/go/osv"
 	"github.com/go-git/go-git/v5"
 	gointoto "github.com/in-toto/attestation/go/v1"
+	vexattestation "github.com/openvex/go-vex/pkg/attestation"
 	"github.com/openvex/go-vex/pkg/vex"
 	"github.com/policylabs/attestation"
 	"github.com/policylabs/collector/predicate/generic"
 	aosv "github.com/policylabs/collector/predicate/osv"
 	"github.com/policylabs/collector/statement/intoto"
+	"github.com/policylabs/signer"
 	"github.com/sirupsen/logrus"
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/types/known/timestamppb"
@@ -468,10 +471,162 @@ func (mgr *Manager) ScanRemoteBranch(branch *api.Branch) ([]*api.Vulnerability, 
 	return vulns, nil
 }
 
+// AssembleOptions control how the document of a branch is assembled
+type AssembleOptions struct {
+	// Subjects are added as products to the statements, after the commit.
+	// They are the artifacts built from the code.
+	Subjects []*gointoto.ResourceDescriptor
+
+	// IncludeBranch keeps the branch as a product of the statements when
+	// they have something more concrete to talk about: the target commit of
+	// the branch or subjects.
+	IncludeBranch bool
+}
+
+// includesBranch returns true when the document of the branch talks about
+// the branch itself: when the options ask for it or when there is nothing
+// more concrete, a target commit or subjects.
+func (opts *AssembleOptions) includesBranch(branch *api.Branch) bool {
+	return opts.IncludeBranch || (branch.TargetCommit == "" && len(opts.Subjects) == 0)
+}
+
+// AttestBranchDocument wraps a document assembled for a branch in an in-toto
+// attestation. Its subjects are everything the document is about: the target
+// commit of the branch and all the subjects in the options, whether the
+// statements of the document name them or not, even when it has none. The
+// branch is a subject under the same rule that makes it a product.
+func (mgr *Manager) AttestBranchDocument(
+	doc *vex.VEX, branch *api.Branch, opts *AssembleOptions,
+) (*vexattestation.Attestation, error) {
+	if doc == nil {
+		return nil, errors.New("no document to attest")
+	}
+	if opts == nil {
+		opts = &AssembleOptions{}
+	}
+
+	subjects := []*gointoto.ResourceDescriptor{}
+	if opts.includesBranch(branch) {
+		subjects = append(subjects, branch.ToResourceDescriptor())
+	}
+	if commit := branch.CommitResourceDescriptor(); commit != nil {
+		subjects = append(subjects, commit)
+	}
+	subjects = append(subjects, opts.Subjects...)
+
+	return attestDocument(doc, subjects)
+}
+
+// attestDocument wraps a VEX document in an in-toto attestation with the
+// subjects passed. go-vex builds the attestation. The subjects are handed to
+// it and not imported from the products of the statements, which would miss
+// those no statement names. Adding them checks they all have a digest.
+func attestDocument(doc *vex.VEX, subjects []*gointoto.ResourceDescriptor) (*vexattestation.Attestation, error) {
+	if doc == nil {
+		return nil, errors.New("no document to attest")
+	}
+	att, err := vexattestation.NewWithError(
+		vexattestation.WithPredicate(doc),
+		vexattestation.WithImportProducts(false),
+	)
+	if err != nil {
+		return nil, fmt.Errorf("building attestation: %w", err)
+	}
+	if err := att.AddSubjects(subjects); err != nil {
+		return nil, fmt.Errorf("adding attestation subjects: %w", err)
+	}
+	return att, nil
+}
+
+// SignAttestation signs an attestation and returns it wrapped in a sigstore
+// bundle, in JSON. The signer is whoever runs vexflow: in a GitHub Actions
+// workflow, the identity of the workflow.
+func SignAttestation(att *vexattestation.Attestation) ([]byte, error) {
+	data, err := json.Marshal(att)
+	if err != nil {
+		return nil, fmt.Errorf("marshaling attestation: %w", err)
+	}
+	signed, err := signer.NewSigner().SignStatementBundle(data)
+	if err != nil {
+		return nil, fmt.Errorf("signing attestation: %w", err)
+	}
+	bundle, err := protojson.Marshal(signed.Bundle)
+	if err != nil {
+		return nil, fmt.Errorf("marshaling bundle: %w", err)
+	}
+	return bundle, nil
+}
+
+// setStatementProducts sets what the statements, written during the triage
+// for the branch, talk about: the target commit of the branch, when it has
+// one, followed by the subjects (the artifacts built from the code). When
+// there is neither, the statements are about the branch. The branch is also
+// a product, the first one, when the options ask to include it. The
+// subcomponents of each statement are kept.
+func setStatementProducts(statements []*vex.Statement, branch *api.Branch, opts *AssembleOptions) {
+	if opts == nil {
+		opts = &AssembleOptions{}
+	}
+	subjects := opts.Subjects
+	commit := branch.CommitVexComponent()
+
+	components := []*vex.Component{}
+	if opts.includesBranch(branch) {
+		components = append(components, branch.ToVexComponent())
+	}
+	if commit != nil {
+		components = append(components, commit)
+	}
+
+	for _, subj := range subjects {
+		nprod := &vex.Component{
+			ID:     subj.GetUri(),
+			Hashes: map[vex.Algorithm]vex.Hash{},
+		}
+
+		// TODO(puerco): Add support for identifiers and parse name
+
+		for algo, hash := range subj.GetDigest() {
+			switch algo {
+			case gointoto.AlgorithmSHA256.String():
+				nprod.Hashes[vex.SHA256] = vex.Hash(hash)
+			case gointoto.AlgorithmSHA1.String():
+				nprod.Hashes[vex.SHA1] = vex.Hash(hash)
+			case gointoto.AlgorithmSHA512.String():
+				nprod.Hashes[vex.SHA512] = vex.Hash(hash)
+			default:
+				continue
+			}
+		}
+		components = append(components, nprod)
+	}
+
+	for _, s := range statements {
+		var subcomponents []vex.Subcomponent
+		if len(s.Products) > 0 {
+			subcomponents = s.Products[0].Subcomponents
+		}
+
+		products := make([]vex.Product, 0, len(components))
+		for _, comp := range components {
+			products = append(products, vex.Product{
+				Component:     *comp,
+				Subcomponents: slices.Clone(subcomponents),
+			})
+		}
+		s.Products = products
+	}
+}
+
 // AssembleBranchDocument gathers all VEX data applicable to vulnerabilities
-// present in the branch. This is intended to be run at build time, to compile
-// all exploitability data for the project.
-func (mgr *Manager) AssembleBranchDocument(branch *api.Branch, subjects ...*gointoto.ResourceDescriptor) (*vex.VEX, error) {
+// present in the branch. When the branch has a target commit, the code is
+// scanned at that commit and the statements of the document are about it.
+// Without one the last commit is scanned. The subjects in the options are
+// added to the statements as products, and the statements are only about the
+// branch when there is no commit or subjects, or the options say so. This is
+// intended to be run at build time, to compile all exploitability data for
+// the project.
+func (mgr *Manager) AssembleBranchDocument(branch *api.Branch, opts *AssembleOptions) (*vex.VEX, error) {
 	// Ensure clones
 	if err := mgr.impl.EnsureBranchClones(&mgr.Options, []*api.Branch{branch}); err != nil {
 		return nil, fmt.Errorf("ensuring up to date clones: %w", err)
@@ -502,39 +657,7 @@ func (mgr *Manager) AssembleBranchDocument(branch *api.Branch, subjects ...*goin
 		return nil, fmt.Errorf("filtering statements: %w", err)
 	}
 
-	newprods := []*vex.Component{}
-	for _, subj := range subjects {
-		nprod := &vex.Component{
-			ID:     subj.GetUri(),
-			Hashes: map[vex.Algorithm]vex.Hash{},
-		}
-
-		// TODO(puerco): Add support for identifiers and parse name
-
-		for algo, hash := range subj.GetDigest() {
-			switch algo {
-			case gointoto.AlgorithmSHA256.String():
-				nprod.Hashes[vex.SHA256] = vex.Hash(hash)
-			case gointoto.AlgorithmSHA1.String():
-				nprod.Hashes[vex.SHA1] = vex.Hash(hash)
-			case gointoto.AlgorithmSHA512.String():
-				nprod.Hashes[vex.SHA512] = vex.Hash(hash)
-			default:
-				continue
-			}
-		}
-		newprods = append(newprods, nprod)
-	}
-
-	// If there are subjects, defined, add them as the new products
-	for _, s := range statements {
-		for _, comp := range newprods {
-			s.Products = append(s.Products, vex.Product{
-				Component:     *comp,
-				Subcomponents: slices.Clone(s.Products[0].Subcomponents),
-			})
-		}
-	}
+	setStatementProducts(statements, branch, opts)
 
 	doc, err := mgr.impl.BuildDocument(&mgr.Options, statements)
 	if err != nil {

@@ -103,9 +103,9 @@ first: only those with a valid signature from a trusted identity count.
 By default that is the
 [triage reusable workflow](https://github.com/openvex/actions) called
 from a workflow of the triage repository. When the statements are
-signed some other way, name the identities to trust with the `--signer`
-flag (it can be repeated), for example
-`--signer 'sigstore::https://accounts.google.com::someone@example.com'`.
+signed some other way, name the identities to trust, the triage signers,
+with the `--triage-signer` flag (it can be repeated), for example
+`--triage-signer 'sigstore::https://accounts.google.com::someone@example.com'`.
 
 To specify the authorized maintainers, vexflow will look for a 
 Kubernetes/Prow-style OWNERS YAML file. Anyone listed  under the 
