@@ -204,6 +204,12 @@ func TestArtifacts(t *testing.T) {
 	require.NoError(t, err)
 	require.Empty(t, artifacts)
 
+	// Deduplicate keeps the first of each artifact, in order
+	require.Equal(t, []string{"two", "one"}, names(Deduplicate([]*gointoto.ResourceDescriptor{
+		two, nil, one, artifact("two-again", map[string]string{sha256Algo: "22"}), one,
+	})))
+	require.Empty(t, Deduplicate(nil))
+
 	synthErr := errors.New("synthetic error")
 	_, err = Artifacts([]ArtifactsManifest{&fakeManifest{err: synthErr}}, testRepo, testCommit)
 	require.ErrorIs(t, err, synthErr)

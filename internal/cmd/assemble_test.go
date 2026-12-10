@@ -51,3 +51,54 @@ func TestAssembleProducts(t *testing.T) {
 	require.Error(t, parse("--product", "sha256:nothex").Validate())
 	require.NoError(t, parse().Validate())
 }
+
+func TestAssembleManifests(t *testing.T) {
+	t.Parallel()
+	const (
+		// The provenance of the vexflow v0.0.6 release
+		provenance = "../../pkg/manifest/testdata/vexflow-v0.0.6.intoto.jsonl"
+		repository = "github.com/openvex/vexflow"
+		commit     = "d224fe770158df9baf85107225cdad12dc9256b4"
+		other      = "abababababababababababababababababababab"
+	)
+	parse := func(args ...string) *assembleOptions {
+		opts := &assembleOptions{products: productOptions()}
+		cmd := &cobra.Command{Use: "assemble", RunE: func(*cobra.Command, []string) error { return nil }}
+		opts.AddFlags(cmd)
+		cmd.SetArgs(append([]string{"--repo", "openvex/vexflow"}, args...))
+		require.NoError(t, cmd.Execute())
+		return opts
+	}
+
+	// A manifest tells what was built from a commit: it needs one
+	require.Error(t, parse("--manifest", provenance).Validate())
+	opts := parse("--manifest", provenance, "--commit", commit)
+	require.NoError(t, opts.Validate())
+
+	// The artifacts of the release, binaries and SBOMs
+	artifacts, err := opts.manifestDescriptors(repository, commit)
+	require.NoError(t, err)
+	require.Len(t, artifacts, 6)
+	require.Equal(t, "vexflow-v0.0.6-linux-amd64", artifacts[3].GetName())
+	require.Len(t, artifacts[3].GetDigest()["sha256"], 64)
+
+	// The same manifest twice still names them all, to deduplicate later
+	artifacts, err = parse("--manifest", provenance, "--manifest", provenance).manifestDescriptors(repository, commit)
+	require.NoError(t, err)
+	require.Len(t, artifacts, 12)
+
+	// A manifest that says nothing about the commit is an error
+	_, err = opts.manifestDescriptors(repository, other)
+	require.ErrorContains(t, err, "names no artifacts")
+	_, err = opts.manifestDescriptors("github.com/example/project", commit)
+	require.ErrorContains(t, err, "names no artifacts")
+
+	// As is one that cannot be read
+	_, err = parse("--manifest", filepath.Join(t.TempDir(), "missing.jsonl")).manifestDescriptors(repository, commit)
+	require.Error(t, err)
+
+	// No manifests, no artifacts
+	artifacts, err = parse().manifestDescriptors(repository, commit)
+	require.NoError(t, err)
+	require.Empty(t, artifacts)
+}

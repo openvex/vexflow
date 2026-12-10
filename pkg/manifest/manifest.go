@@ -95,11 +95,9 @@ func ReadFile(path string) ([]ArtifactsManifest, error) {
 }
 
 // Artifacts returns the artifacts a list of manifests say were built from a
-// commit of a repository, each of them once. Two artifacts are the same when
-// they share a digest.
+// commit of a repository, each of them once, see Deduplicate.
 func Artifacts(manifests []ArtifactsManifest, repository, commit string) ([]*gointoto.ResourceDescriptor, error) {
-	ret := []*gointoto.ResourceDescriptor{}
-	seen := map[string]struct{}{}
+	all := []*gointoto.ResourceDescriptor{}
 	for _, m := range manifests {
 		if m == nil {
 			continue
@@ -108,18 +106,31 @@ func Artifacts(manifests []ArtifactsManifest, repository, commit string) ([]*goi
 		if err != nil {
 			return nil, err
 		}
-		for _, artifact := range artifacts {
-			keys := digestKeys(artifact.GetDigest())
-			if slices.ContainsFunc(keys, func(k string) bool { _, ok := seen[k]; return ok }) {
-				continue
-			}
-			for _, k := range keys {
-				seen[k] = struct{}{}
-			}
-			ret = append(ret, artifact)
-		}
+		all = append(all, artifacts...)
 	}
-	return ret, nil
+	return Deduplicate(all), nil
+}
+
+// Deduplicate returns a list of artifacts with each of them once, keeping
+// the first and the order of the list. Two artifacts are the same when they
+// share a digest.
+func Deduplicate(artifacts []*gointoto.ResourceDescriptor) []*gointoto.ResourceDescriptor {
+	ret := make([]*gointoto.ResourceDescriptor, 0, len(artifacts))
+	seen := map[string]struct{}{}
+	for _, artifact := range artifacts {
+		if artifact == nil {
+			continue
+		}
+		keys := digestKeys(artifact.GetDigest())
+		if slices.ContainsFunc(keys, func(k string) bool { _, ok := seen[k]; return ok }) {
+			continue
+		}
+		for _, k := range keys {
+			seen[k] = struct{}{}
+		}
+		ret = append(ret, artifact)
+	}
+	return ret
 }
 
 // digestKeys returns a string for each digest of a set, to compare them
