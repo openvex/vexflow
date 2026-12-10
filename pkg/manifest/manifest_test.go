@@ -11,7 +11,9 @@ import (
 	"testing"
 
 	gointoto "github.com/in-toto/attestation/go/v1"
+	"github.com/policylabs/attestation"
 	"github.com/policylabs/collector/statement/intoto"
+	sapi "github.com/policylabs/signer/api/v1"
 	"github.com/stretchr/testify/require"
 )
 
@@ -235,4 +237,154 @@ func TestNormalizeRepository(t *testing.T) {
 	} {
 		require.Equal(t, expected, normalizeRepository(input), input)
 	}
+}
+
+// signedEnvelope is an attestation that verifies to a canned result
+type signedEnvelope struct {
+	attestation.Envelope
+	statement    attestation.Statement
+	verification *sapi.Verification
+	err          error
+	verified     bool
+}
+
+func (se *signedEnvelope) GetStatement() attestation.Statement {
+	return se.statement
+}
+
+func (se *signedEnvelope) Verify(...any) error {
+	se.verified = true
+	return se.err
+}
+
+func (se *signedEnvelope) GetVerification() attestation.Verification {
+	// The result is only there after verifying
+	if !se.verified || se.verification == nil {
+		return nil
+	}
+	return se.verification
+}
+
+func TestManifestSigners(t *testing.T) {
+	t.Parallel()
+	const (
+		actionsIssuer = "https://token.actions.githubusercontent.com"
+		sigAttested   = "attested"
+		attestor      = "https://github.com/slsa-framework/actions/.github/workflows/attest_actions.yml@refs/tags/v1.0.0"
+	)
+	provenance := func(name string) attestation.Statement {
+		s, err := (&intoto.Parser{}).Parse([]byte(`{"_type":"https://in-toto.io/Statement/v1","subject":[
+			{"name":"` + name + `","digest":{"sha256":"1111111111111111111111111111111111111111111111111111111111111111"}}
+		],"predicateType":"https://slsa.dev/provenance/v1","predicate":{
+			"buildDefinition":{"buildType":"https://example.com/build","resolvedDependencies":[
+				{"uri":"git+https://github.com/example/project","digest":{"gitCommit":"` + testCommit + `"}}
+			]},"runDetails":{"builder":{"id":"https://example.com/builder"}}}}`))
+		require.NoError(t, err)
+		return s
+	}
+	signedBy := func(name, issuer, identity, source string) *signedEnvelope {
+		return &signedEnvelope{statement: provenance(name), verification: &sapi.Verification{
+			Signature: &sapi.SignatureVerification{
+				Verified: true,
+				Identities: []*sapi.Identity{{Sigstore: &sapi.IdentitySigstore{
+					Issuer: issuer, Identity: identity, SourceRepositoryUri: source,
+				}}},
+			},
+		}}
+	}
+	newEnvelopes := func() []attestation.Envelope {
+		badSignature := signedBy("bad-signature", actionsIssuer, attestor, "https://"+testRepo)
+		badSignature.verification.Signature.Verified = false
+		verifyError := signedBy("verify-error", actionsIssuer, attestor, "https://"+testRepo)
+		verifyError.err = errors.New("no trust root")
+
+		vex, err := (&intoto.Parser{}).Parse([]byte(`{"_type":"https://in-toto.io/Statement/v1","subject":[
+			{"name":"not-a-manifest","digest":{"sha256":"3333333333333333333333333333333333333333333333333333333333333333"}}
+		],"predicateType":"https://example.com/other","predicate":{}}`))
+		require.NoError(t, err)
+
+		return []attestation.Envelope{
+			signedBy(sigAttested, actionsIssuer, attestor, "https://"+testRepo),
+			signedBy("other-repository", actionsIssuer, attestor, "https://github.com/mallory/project"),
+			signedBy("other-workflow", actionsIssuer, "https://github.com/mallory/actions/.github/workflows/attest.yml@refs/heads/main", "https://"+testRepo),
+			signedBy("person", "https://accounts.google.com", "someone@example.com", ""),
+			badSignature,
+			verifyError,
+			&signedEnvelope{statement: provenance("unsigned")},
+			// Not a manifest: never verified, never counted
+			&signedEnvelope{statement: vex, err: errors.New("must not be verified")},
+		}
+	}
+	artifactsOf := func(manifests []ArtifactsManifest) []string {
+		ret := make([]string, 0, len(manifests))
+		for _, m := range manifests {
+			artifacts, err := m.Artifacts(testRepo, testCommit)
+			require.NoError(t, err)
+			ret = append(ret, names(artifacts)...)
+		}
+		return ret
+	}
+	attestorOf := func(source string) *sapi.Identity {
+		return &sapi.Identity{Sigstore: &sapi.IdentitySigstore{
+			IssuerMatch: &sapi.StringMatcher{Kind: &sapi.StringMatcher_Exact{Exact: actionsIssuer}},
+			IdentityMatch: &sapi.StringMatcher{Kind: &sapi.StringMatcher_Regex{
+				Regex: `^https://github\.com/slsa-framework/actions/\.github/workflows/attest_actions\.yml@.+$`,
+			}},
+			SourceRepositoryUriMatch: &sapi.StringMatcher{Kind: &sapi.StringMatcher_Exact{Exact: source}},
+		}}
+	}
+	person, err := sapi.NewIdentityFromSpec("sigstore::https://accounts.google.com::someone@example.com")
+	require.NoError(t, err)
+
+	for _, tc := range []struct {
+		name      string
+		signers   []*sapi.Identity
+		expected  []string
+		untrusted int
+	}{
+		{
+			name:     "no signers, nothing is verified",
+			expected: []string{sigAttested, "other-repository", "other-workflow", "person", "bad-signature", "verify-error", "unsigned"},
+		},
+		{
+			name:      "the attestor run for the repository",
+			signers:   []*sapi.Identity{attestorOf("https://" + testRepo)},
+			expected:  []string{sigAttested},
+			untrusted: 6,
+		},
+		{
+			name:      "any of the signers is enough",
+			signers:   []*sapi.Identity{person, nil, attestorOf("https://" + testRepo)},
+			expected:  []string{sigAttested, "person"},
+			untrusted: 5,
+		},
+		{
+			name:      "signers of none of them",
+			signers:   []*sapi.Identity{attestorOf("https://github.com/example/other")},
+			expected:  []string{},
+			untrusted: 7,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			envs := newEnvelopes()
+			manifests, untrusted, err := fromEnvelopes(envs, tc.signers)
+			require.NoError(t, err)
+			require.Equal(t, tc.expected, artifactsOf(manifests))
+			require.Equal(t, tc.untrusted, untrusted)
+
+			// Only the manifests are verified, and only with signers
+			for i, env := range envs {
+				se, ok := env.(*signedEnvelope)
+				require.True(t, ok)
+				require.Equal(t, len(tc.signers) > 0 && i < len(envs)-1, se.verified, i)
+			}
+		})
+	}
+
+	// The provenance of vexflow is a real signed bundle. Nothing here can
+	// tell who signed it without the sigstore trust root, so with a signer
+	// that is not its own it is not trusted, whether it verifies or not.
+	_, err = ReadFile(vexflowProvenance, person)
+	require.ErrorIs(t, err, ErrUntrusted)
 }

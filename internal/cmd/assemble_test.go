@@ -10,6 +10,8 @@ import (
 
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/require"
+
+	"github.com/openvex/vexflow/pkg/manifest"
 )
 
 func TestAssembleProducts(t *testing.T) {
@@ -96,6 +98,20 @@ func TestAssembleManifests(t *testing.T) {
 	// As is one that cannot be read
 	_, err = parse("--manifest", filepath.Join(t.TempDir(), "missing.jsonl")).manifestDescriptors(repository, commit)
 	require.Error(t, err)
+
+	// The manifest signers are identity specs, and need manifests to check
+	const signer = "sigstore::https://accounts.google.com::someone@example.com"
+	signed := parse("--manifest", provenance, "--commit", commit, "--manifest-signer", signer, "--manifest-signer", signer)
+	require.NoError(t, signed.Validate())
+	ids, err := signed.manifestSignerIdentities()
+	require.NoError(t, err)
+	require.Len(t, ids, 2)
+	require.Error(t, parse("--manifest", provenance, "--commit", commit, "--manifest-signer", "not an identity").Validate())
+	require.Error(t, parse("--commit", commit, "--manifest-signer", signer).Validate())
+
+	// A manifest that none of them signed is not read
+	_, err = signed.manifestDescriptors(repository, commit)
+	require.ErrorIs(t, err, manifest.ErrUntrusted)
 
 	// No manifests, no artifacts
 	artifacts, err = parse().manifestDescriptors(repository, commit)

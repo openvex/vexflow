@@ -15,6 +15,8 @@ import (
 	"github.com/carabiner-dev/command/subject"
 	intoto "github.com/in-toto/attestation/go/v1"
 	vexattestation "github.com/openvex/go-vex/pkg/attestation"
+	sapi "github.com/policylabs/signer/api/v1"
+	"github.com/sirupsen/logrus"
 	"github.com/spf13/cobra"
 
 	api "github.com/openvex/vexflow/pkg/api/v1"
@@ -28,12 +30,14 @@ import (
 type assembleOptions struct {
 	repoOptions
 	outFileOptions
-	products      subject.Options
-	manifests     []string
-	commit        string
-	includeBranch bool
-	attest        bool
-	sign          bool
+	products  subject.Options
+	manifests []string
+	// manifestSigners are the identities trusted to sign the manifests
+	manifestSigners []string
+	commit          string
+	includeBranch   bool
+	attest          bool
+	sign            bool
 }
 
 // productOptions returns the reusable subject options set up to read the
@@ -59,6 +63,12 @@ func (ao *assembleOptions) Validate() error {
 	}
 	if err := ao.products.Validate(); err != nil {
 		errs = append(errs, err)
+	}
+	if _, err := ao.manifestSignerIdentities(); err != nil {
+		errs = append(errs, err)
+	}
+	if len(ao.manifestSigners) > 0 && len(ao.manifests) == 0 {
+		errs = append(errs, errors.New("manifest signers set but no manifests to read (--manifest)"))
 	}
 	// A manifest tells what was built from a commit
 	if len(ao.manifests) > 0 && ao.commit == "" {
@@ -89,6 +99,10 @@ func (ao *assembleOptions) AddFlags(cmd *cobra.Command) {
 		&ao.manifests, "manifest", nil,
 		"attestations file (SLSA provenance) to read the artifacts built from the commit from, to add them as products",
 	)
+	cmd.PersistentFlags().StringArrayVar(
+		&ao.manifestSigners, "manifest-signer", nil,
+		"identity trusted to sign the manifests, repeat for more (default: manifests are not verified)",
+	)
 	cmd.PersistentFlags().StringVar(
 		&ao.commit, "commit", "", "commit of the branch to assemble the document for, named as the product of the statements",
 	)
@@ -111,14 +125,36 @@ func (ao *assembleOptions) productDescriptors() ([]*intoto.ResourceDescriptor, e
 	return descriptors, nil
 }
 
+// manifestSignerIdentities returns the manifest signers: the identities
+// trusted to sign the manifests, parsed from their identity specs.
+func (ao *assembleOptions) manifestSignerIdentities() ([]*sapi.Identity, error) {
+	signers := make([]*sapi.Identity, 0, len(ao.manifestSigners))
+	for _, spec := range ao.manifestSigners {
+		id, err := sapi.NewIdentityFromSpec(spec)
+		if err != nil {
+			return nil, fmt.Errorf("parsing manifest signer identity %q: %w", spec, err)
+		}
+		signers = append(signers, id)
+	}
+	return signers, nil
+}
+
 // manifestDescriptors returns the artifacts the manifests say were built from
 // a commit of a repository. A manifest that names none is an error: it was
 // passed to get the artifacts of the commit, and a document that silently
 // lacks them would look complete.
 func (ao *assembleOptions) manifestDescriptors(repository, commit string) ([]*intoto.ResourceDescriptor, error) {
+	signers, err := ao.manifestSignerIdentities()
+	if err != nil {
+		return nil, err
+	}
+	if len(ao.manifests) > 0 && len(signers) == 0 {
+		logrus.Warn("The signatures of the manifests are not verified, set --manifest-signer to check who signed them")
+	}
+
 	artifacts := []*intoto.ResourceDescriptor{}
 	for _, path := range ao.manifests {
-		manifests, err := manifest.ReadFile(path)
+		manifests, err := manifest.ReadFile(path, signers...)
 		if err != nil {
 			return nil, err
 		}
@@ -159,8 +195,16 @@ The artifacts can also be read from a manifest: a document that tells what
 was built from the commit. Pass the SLSA provenance attestations of the
 build with --manifest (a sigstore bundle, a DSSE envelope or a .jsonl file
 of them) and every artifact they say was built from the commit is added as
-a product. It is an error if a manifest names none. The signatures of the
-manifests are not checked yet: only pass those you trust.
+a product. It is an error if a manifest names none.
+
+Anyone able to hand you a manifest can add artifacts to the document. Set
+the identities trusted to sign them with --manifest-signer and only the
+manifests one of them signed are read, for example the SLSA attestation
+workflow run for the repository:
+
+  --manifest-signer 'sigstore(regexp)::https://token\.actions\.githubusercontent\.com::^https://github\.com/slsa-framework/actions/\.github/workflows/attest_actions\.yml@.*$'
+
+Without it the manifests are not verified: only pass those you trust.
 
 Once a commit or a product is set, the statements are no longer about the
 branch. Use --include-branch to keep it as a product next to them.
