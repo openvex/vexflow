@@ -45,6 +45,10 @@ func TestAssembleProducts(t *testing.T) {
 	require.NotEmpty(t, products[1].GetDigest()["sha256"])
 	require.Equal(t, map[string]string{"gitCommit": digest[:40]}, products[2].GetDigest())
 
+	// Untriaged vulnerabilities are marked as under investigation by default
+	require.True(t, opts.underInvestigation)
+	require.False(t, parse("--under-investigation=false").underInvestigation)
+
 	require.False(t, opts.includeBranch)
 	require.True(t, parse("--include-branch").includeBranch)
 
